@@ -405,6 +405,25 @@ static int dump_ip_raw_opts(int sk, int family, int proto, IpOptsRawEntry *r)
 #define IPV6_FREEBIND 78
 #endif
 
+static int dump_ip_checksum(int sk, IpOptsEntry *ioe)
+{
+	socklen_t len = sizeof(ioe->checksum);
+
+	if (getsockopt(sk, SOL_IP, IP_CHECKSUM, &ioe->checksum, &len)) {
+		if (errno == ENOPROTOOPT)
+			return 0;
+		pr_perror("Can't get IP_CHECKSUM");
+		return -1;
+	}
+	if (len != sizeof(ioe->checksum)) {
+		pr_err("Unexpected IP_CHECKSUM length: %u\n", len);
+		return -1;
+	}
+
+	ioe->has_checksum = !!ioe->checksum;
+	return 0;
+}
+
 static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *ioe)
 {
 	int ret = 0;
@@ -437,6 +456,7 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 	if (family == AF_INET || type != SOCK_RAW) {
 		ret |= dump_opt(sk, SOL_IP, IP_RECVTOS, &ioe->recvtos);
 		ret |= dump_opt(sk, SOL_IP, IP_RECVTTL, &ioe->recvttl);
+		ret |= dump_ip_checksum(sk, ioe);
 	}
 
 	ioe->has_freebind = ioe->freebind;
@@ -877,6 +897,8 @@ int restore_ip_opts(int sk, int family, int proto, IpOptsEntry *ioe)
 		ret |= restore_opt(sk, SOL_IP, IP_RECVTOS, &ioe->recvtos);
 	if (ioe->has_recvttl)
 		ret |= restore_opt(sk, SOL_IP, IP_RECVTTL, &ioe->recvttl);
+	if (ioe->has_checksum)
+		ret |= restore_opt(sk, SOL_IP, IP_CHECKSUM, &ioe->checksum);
 
 	if (ioe->raw)
 		ret |= restore_ip_raw_opts(sk, family, proto, ioe->raw);
