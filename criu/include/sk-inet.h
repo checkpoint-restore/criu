@@ -24,6 +24,10 @@
 #define IP_NODEFRAG 22
 #endif
 
+#ifndef IP_CHECKSUM
+#define IP_CHECKSUM 23
+#endif
+
 #ifndef IPV6_HDRINCL
 #define IPV6_HDRINCL 36
 #endif
