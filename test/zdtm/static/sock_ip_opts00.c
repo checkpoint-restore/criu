@@ -23,6 +23,10 @@ struct sk_opt {
 	int val;
 };
 
+#ifndef IP_CHECKSUM
+#define IP_CHECKSUM 23
+#endif
+
 struct sk_opt sk_opts_v4[] = {
 	{ SOL_IP, IP_FREEBIND, IP_OPT_VAL },
 	{ SOL_IP, IP_PKTINFO, IP_OPT_VAL },
@@ -30,6 +34,7 @@ struct sk_opt sk_opts_v4[] = {
 	{ SOL_IP, IP_TOS, IPTOS_TOS(IPTOS_THROUGHPUT) },
 	{ SOL_IP, IP_RECVTOS, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVTTL, IP_OPT_VAL },
+	{ SOL_IP, IP_CHECKSUM, IP_OPT_VAL },
 };
 
 #ifndef IPV6_FREEBIND
@@ -47,6 +52,7 @@ struct sk_opt sk_opts_v6[] = {
 	{ SOL_IPV6, IPV6_RECVTCLASS, !IP_OPT_VAL },
 	{ SOL_IP, IP_RECVTOS, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVTTL, IP_OPT_VAL },
+	{ SOL_IP, IP_CHECKSUM, IP_OPT_VAL },
 };
 
 struct sk_conf {
