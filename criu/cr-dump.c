@@ -1704,7 +1704,7 @@ static int cr_pre_dump_finish(int status, const InventoryEntry *parent_ie)
 		goto err;
 
 	he.has_pre_dump_mode = true;
-	he.pre_dump_mode = opts.pre_dump_mode;
+	he.pre_dump_mode = effective_memory_dump_mode();
 
 	he.has_compress = true;
 	he.compress = opts.compress_mode;
@@ -1740,7 +1740,7 @@ static int cr_pre_dump_finish(int status, const InventoryEntry *parent_ie)
 
 		mem_pp = dmpi(item)->mem_pp;
 
-		if (opts.pre_dump_mode == PRE_DUMP_READ) {
+		if (he.pre_dump_mode == PRE_DUMP_READ) {
 			timing_stop(TIME_MEMWRITE);
 			ret = page_xfer_read_pages(item->pid->real, &xfer, mem_pp, true);
 		} else {
