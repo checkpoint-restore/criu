@@ -200,7 +200,11 @@ including the TLS options, may be specified.
     process_vm_readv syscall. The 'read' mode incurs reduced frozen
     time and reduced memory pressure as compared to 'splice' mode.
     Applies to both dump and pre-dump. *--pre-dump-mode* is an alias
-    for *--memory-dump-mode*. Default is 'splice' mode.
+    for *--memory-dump-mode*. Default is 'splice' mode. If seccomp
+    suspension is denied, CRIU switches to 'read' and records that mode
+    in the pre-dump inventory. A pre-dump may skip inaccessible pages
+    for a later pass. A final dump fails if it cannot read all selected
+    pages.
 
 *dump*
 ~~~~~~
