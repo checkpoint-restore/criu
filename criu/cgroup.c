@@ -625,6 +625,10 @@ static int create_cgroup2(void *arg)
 	/* call_in_child_process() shares memory. Let the caller decide
 	 * whether it can fall back to an existing mount.
 	 */
+	if (fault_injected(FI_CGROUP2_NS_LIMIT)) {
+		ctx->error = ENOSPC;
+		return 0;
+	}
 	if (unshare(CLONE_NEWCGROUP)) {
 		ctx->error = errno;
 		return 0;
