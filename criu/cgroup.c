@@ -579,10 +579,56 @@ static int add_freezer_state(struct cg_controller *controller)
 }
 
 static const char namestr[] = "name=";
-static int __new_open_cgroupfs(struct cg_ctl *cc)
+
+/* PROC_CGROUP_INIT_INO, also on kernels predating the nsfs UAPI enum. */
+#define CGROUP_INIT_NS_INO 0xEFFFFFFBU
+
+static int in_init_cgroupns(void)
 {
-	const char *fstype = cc->name[0] == 0 ? "cgroup2" : "cgroup";
-	int fsfd, fd;
+	struct stat st;
+	int proc_dir;
+
+	proc_dir = open_pid_proc(PROC_SELF);
+	if (proc_dir < 0)
+		return -1;
+
+	if (fstatat(proc_dir, "ns/cgroup", &st, 0)) {
+		/* Kernels predating cgroup namespaces also predate cgroup2 flags. */
+		if (errno == ENOENT)
+			return 0;
+		pr_perror("Unable to stat ns/cgroup");
+		return -1;
+	}
+
+	return st.st_ino == CGROUP_INIT_NS_INO;
+}
+
+/*
+ * cgroup_init_fs_context() saves the caller's cgroup namespace at
+ * fsopen(), so the mount covers the caller's hierarchy. At CREATE,
+ * apply_cgroup_root_flags() checks the current task's namespace instead.
+ * Issue CREATE outside the initial cgroup namespace so the kernel leaves
+ * the host flags alone, even if they changed since fsopen().
+ */
+static int create_cgroup2(void *arg)
+{
+	int fsfd = *(int *)arg;
+
+	if (unshare(CLONE_NEWCGROUP)) {
+		pr_perror("Unable to unshare the cgroup namespace");
+		return -1;
+	}
+	if (cr_fsconfig(fsfd, FSCONFIG_CMD_CREATE, NULL, NULL, 0)) {
+		pr_perror("Unable to create the cgroup2 file system");
+		return -1;
+	}
+	return 0;
+}
+
+static int __new_open_cgroupfs(const char *controller)
+{
+	const char *fstype = controller[0] == 0 ? "cgroup2" : "cgroup";
+	int fsfd, fd, isolate = 0;
 	char *name;
 
 	fsfd = cr_fsopen(fstype, 0);
@@ -591,14 +637,14 @@ static int __new_open_cgroupfs(struct cg_ctl *cc)
 		return -1;
 	}
 
-	if (strstartswith(cc->name, namestr)) {
-		if (cr_fsconfig(fsfd, FSCONFIG_SET_STRING, "name", cc->name + strlen(namestr), 0)) {
+	if (strstartswith(controller, namestr)) {
+		if (cr_fsconfig(fsfd, FSCONFIG_SET_STRING, "name", controller + strlen(namestr), 0)) {
 			fsfd_dump_messages(fsfd);
-			pr_perror("Unable to configure the cgroup (%s) file system", cc->name);
+			pr_perror("Unable to configure the cgroup (%s) file system", controller);
 			goto err;
 		}
-	} else if (cc->name[0] != 0) { /* cgroup v1 */
-		char *saveptr = NULL, *buf = strdupa(cc->name);
+	} else if (controller[0] != 0) { /* cgroup v1 */
+		char *saveptr = NULL, *buf = strdupa(controller);
 		name = strtok_r(buf, ",", &saveptr);
 		while (name) {
 			if (cr_fsconfig(fsfd, FSCONFIG_SET_FLAG, name, NULL, 0)) {
@@ -608,18 +654,25 @@ static int __new_open_cgroupfs(struct cg_ctl *cc)
 			}
 			name = strtok_r(NULL, ",", &saveptr);
 		}
+	} else {
+		isolate = in_init_cgroupns();
+		if (isolate < 0)
+			goto err;
 	}
 
-	if (cr_fsconfig(fsfd, FSCONFIG_CMD_CREATE, NULL, NULL, 0)) {
+	if (isolate) {
+		if (call_in_child_process(create_cgroup2, &fsfd))
+			goto err;
+	} else if (cr_fsconfig(fsfd, FSCONFIG_CMD_CREATE, NULL, NULL, 0)) {
 		fsfd_dump_messages(fsfd);
-		pr_perror("Unable to create the cgroup (%s) file system", cc->name);
+		pr_perror("Unable to create the cgroup (%s) file system", controller);
 		goto err;
 	}
 
 	fd = cr_fsmount(fsfd, 0, 0);
 	if (fd < 0) {
 		fsfd_dump_messages(fsfd);
-		pr_perror("Unable to mount the cgroup (%s) file system", cc->name);
+		pr_perror("Unable to mount the cgroup (%s) file system", controller);
 	}
 	close(fsfd);
 
@@ -691,6 +744,20 @@ out:
 	return is_root;
 }
 
+static int mount_cgroup2_yard(char *path)
+{
+	int fd, ret;
+
+	fd = __new_open_cgroupfs("");
+	if (fd < 0)
+		return -1;
+	ret = sys_move_mount(fd, "", AT_FDCWD, path, MOVE_MOUNT_F_EMPTY_PATH);
+	if (ret)
+		pr_perror("Unable to attach cgroup2 at %s", path);
+	close(fd);
+	return ret;
+}
+
 static int open_cgroupfs(struct cg_ctl *cc)
 {
 	const char *fstype = cc->name[0] == 0 ? "cgroup2" : "cgroup";
@@ -706,7 +773,7 @@ static int open_cgroupfs(struct cg_ctl *cc)
 	}
 
 	if (kdat.has_fsopen)
-		return __new_open_cgroupfs(cc);
+		return __new_open_cgroupfs(cc->name);
 
 	if (strstartswith(cc->name, namestr))
 		snprintf(mopts, sizeof(mopts), "none,%s", cc->name);
@@ -2206,7 +2273,10 @@ static int prepare_cgroup_sfd(CgroupEntry *ce)
 				pr_perror("\tCan't make controller dir %s", paux);
 				return -1;
 			}
-			if (mount("none", paux, fstype, 0, opt) < 0) {
+			if (!ctrl->cnames[0][0] && kdat.has_fsopen) {
+				if (mount_cgroup2_yard(paux))
+					return -1;
+			} else if (mount("none", paux, fstype, 0, opt) < 0) {
 				pr_perror("\tCan't mount controller dir %s", paux);
 				return -1;
 			}
