@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <ftw.h>
 #include <libgen.h>
 #include <sched.h>
@@ -32,6 +33,7 @@
 #include "mount-v2.h"
 #include "linux/mount.h"
 #include "fault-injection.h"
+#include "proc_parse.h"
 
 /*
  * This structure describes set of controller groups
@@ -603,6 +605,11 @@ static int in_init_cgroupns(void)
 	return st.st_ino == CGROUP_INIT_NS_INO;
 }
 
+struct cgroup2_create {
+	int fsfd;
+	int error;
+};
+
 /*
  * cgroup_init_fs_context() saves the caller's cgroup namespace at
  * fsopen(), so the mount covers the caller's hierarchy. At CREATE,
@@ -612,19 +619,26 @@ static int in_init_cgroupns(void)
  */
 static int create_cgroup2(void *arg)
 {
-	int fsfd = *(int *)arg;
+	struct cgroup2_create *ctx = arg;
 
+	/* call_in_child_process() shares memory. Let the caller decide
+	 * whether it can fall back to an existing mount.
+	 */
 	if (unshare(CLONE_NEWCGROUP)) {
-		pr_perror("Unable to unshare the cgroup namespace");
-		return -1;
+		ctx->error = errno;
+		return 0;
 	}
-	if (cr_fsconfig(fsfd, FSCONFIG_CMD_CREATE, NULL, NULL, 0)) {
-		pr_perror("Unable to create the cgroup2 file system");
-		return -1;
-	}
+	if (cr_fsconfig(ctx->fsfd, FSCONFIG_CMD_CREATE, NULL, NULL, 0))
+		ctx->error = errno;
 	return 0;
 }
 
+static bool mount_api_unavailable(int err)
+{
+	return err == ENOSYS || err == EPERM || err == EACCES;
+}
+
+/* Return -EOPNOTSUPP to retry with mount(2). */
 static int __new_open_cgroupfs(const char *controller)
 {
 	const char *fstype = controller[0] == 0 ? "cgroup2" : "cgroup";
@@ -633,13 +647,16 @@ static int __new_open_cgroupfs(const char *controller)
 
 	fsfd = cr_fsopen(fstype, 0);
 	if (fsfd < 0) {
+		if (mount_api_unavailable(errno))
+			return -EOPNOTSUPP;
 		pr_perror("Unable to open the cgroup file system");
 		return -1;
 	}
 
 	if (strstartswith(controller, namestr)) {
 		if (cr_fsconfig(fsfd, FSCONFIG_SET_STRING, "name", controller + strlen(namestr), 0)) {
-			fsfd_dump_messages(fsfd);
+			if (mount_api_unavailable(errno))
+				goto fallback;
 			pr_perror("Unable to configure the cgroup (%s) file system", controller);
 			goto err;
 		}
@@ -648,7 +665,8 @@ static int __new_open_cgroupfs(const char *controller)
 		name = strtok_r(buf, ",", &saveptr);
 		while (name) {
 			if (cr_fsconfig(fsfd, FSCONFIG_SET_FLAG, name, NULL, 0)) {
-				fsfd_dump_messages(fsfd);
+				if (mount_api_unavailable(errno))
+					goto fallback;
 				pr_perror("Unable to configure the cgroup (%s) file system", name);
 				goto err;
 			}
@@ -661,22 +679,36 @@ static int __new_open_cgroupfs(const char *controller)
 	}
 
 	if (isolate) {
-		if (call_in_child_process(create_cgroup2, &fsfd))
+		struct cgroup2_create ctx = { .fsfd = fsfd };
+
+		if (call_in_child_process(create_cgroup2, &ctx))
 			goto err;
+		if (ctx.error) {
+			if (mount_api_unavailable(ctx.error) || ctx.error == ENOSPC || ctx.error == EUSERS)
+				goto fallback;
+			errno = ctx.error;
+			pr_perror("Unable to create cgroup2 in a private cgroup namespace");
+			goto err;
+		}
 	} else if (cr_fsconfig(fsfd, FSCONFIG_CMD_CREATE, NULL, NULL, 0)) {
-		fsfd_dump_messages(fsfd);
+		if (mount_api_unavailable(errno))
+			goto fallback;
 		pr_perror("Unable to create the cgroup (%s) file system", controller);
 		goto err;
 	}
 
 	fd = cr_fsmount(fsfd, 0, 0);
 	if (fd < 0) {
-		fsfd_dump_messages(fsfd);
+		if (mount_api_unavailable(errno))
+			goto fallback;
 		pr_perror("Unable to mount the cgroup (%s) file system", controller);
 	}
 	close(fsfd);
 
 	return fd;
+fallback:
+	close(fsfd);
+	return -EOPNOTSUPP;
 err:
 	close(fsfd);
 	return -1;
@@ -744,14 +776,113 @@ out:
 	return is_root;
 }
 
+static int mount_cgroup2_private(void *arg)
+{
+	if (unshare(CLONE_NEWCGROUP)) {
+		pr_perror("Unable to unshare the cgroup namespace");
+		return -1;
+	}
+	if (mount("none", arg, "cgroup2", 0, NULL)) {
+		pr_perror("Unable to mount cgroup2");
+		return -1;
+	}
+	return 0;
+}
+
+/*
+ * With mount(2) the same namespace determines both the mount root and
+ * whether the kernel changes the host flags. Bind an existing root if
+ * possible. Otherwise a private cgroup namespace works only if CRIU is
+ * in the root cgroup. Check the result from the original namespace.
+ */
+static int mount_cgroup2_legacy(char *path, bool writable)
+{
+	char source[64];
+	int fd, ret, mnt_id;
+
+	ret = in_init_cgroupns();
+	if (ret < 0)
+		return -1;
+	if (!ret) {
+		ret = mount("none", path, "cgroup2", 0, NULL);
+		if (ret)
+			pr_perror("Unable to mount cgroup2 at %s", path);
+		return ret;
+	}
+
+	if (open_cgroup2_root(&fd))
+		return -1;
+	if (fd >= 0) {
+		snprintf(source, sizeof(source), "/proc/self/fd/%d", fd);
+		ret = mount(source, path, NULL, MS_BIND, NULL);
+		if (ret)
+			pr_perror("Unable to bind the cgroup2 root at %s", path);
+		close(fd);
+		if (ret)
+			return -1;
+
+		/* Only the yard needs write access. A bind remount changes
+		 * the new mount alone, leaving the original mount read-only.
+		 */
+		if (writable) {
+			struct statvfs st;
+
+			if (statvfs(path, &st)) {
+				pr_perror("Unable to stat cgroup2 at %s", path);
+				goto err;
+			}
+			if ((st.f_flag & ST_RDONLY) &&
+			    mount(NULL, path, NULL, MS_BIND | MS_REMOUNT | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL)) {
+				pr_perror("Unable to make the cgroup2 yard writable at %s", path);
+				goto err;
+			}
+		}
+		return 0;
+	}
+
+	if (call_in_child_process(mount_cgroup2_private, path))
+		return -1;
+
+	fd = open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) {
+		pr_perror("Unable to open %s", path);
+		goto err;
+	}
+	ret = get_fd_mntid(fd, &mnt_id);
+	close(fd);
+	if (ret || mnt_id < 0)
+		goto err;
+	if (open_cgroup2_root(&fd))
+		goto err;
+	if (fd >= 0) {
+		int root_id;
+
+		ret = get_fd_mntid(fd, &root_id);
+		close(fd);
+		if (!ret && root_id == mnt_id)
+			return 0;
+	}
+	pr_err("Unable to mount the full cgroup2 hierarchy, use --cgroup-yard\n");
+err:
+	if (umount2(path, MNT_DETACH))
+		pr_perror("Unable to detach %s", path);
+	return -1;
+}
+
 static int mount_cgroup2_yard(char *path)
 {
 	int fd, ret;
 
-	fd = __new_open_cgroupfs("");
+	fd = kdat.has_fsopen ? __new_open_cgroupfs("") : -EOPNOTSUPP;
+	if (fd == -EOPNOTSUPP)
+		return mount_cgroup2_legacy(path, true);
 	if (fd < 0)
 		return -1;
 	ret = sys_move_mount(fd, "", AT_FDCWD, path, MOVE_MOUNT_F_EMPTY_PATH);
+	if (ret && mount_api_unavailable(errno)) {
+		close(fd);
+		return mount_cgroup2_legacy(path, true);
+	}
 	if (ret)
 		pr_perror("Unable to attach cgroup2 at %s", path);
 	close(fd);
@@ -772,8 +903,11 @@ static int open_cgroupfs(struct cg_ctl *cc)
 		pr_pwarn("Unable to open tree %s, falling back to mounting cgroup2", SYS_FS_CGROUP_PATH);
 	}
 
-	if (kdat.has_fsopen)
-		return __new_open_cgroupfs(cc->name);
+	if (kdat.has_fsopen) {
+		fd = __new_open_cgroupfs(cc->name);
+		if (fd != -EOPNOTSUPP)
+			return fd;
+	}
 
 	if (strstartswith(cc->name, namestr))
 		snprintf(mopts, sizeof(mopts), "none,%s", cc->name);
@@ -785,7 +919,12 @@ static int open_cgroupfs(struct cg_ctl *cc)
 		return -1;
 	}
 
-	if (mount("none", prefix, fstype, 0, mopts[0] ? mopts : NULL) < 0) {
+	if (!cc->name[0]) {
+		if (mount_cgroup2_legacy(prefix, false)) {
+			rmdir(prefix);
+			return -1;
+		}
+	} else if (mount("none", prefix, fstype, 0, mopts) < 0) {
 		pr_perror("Unable to mount %s %s", fstype, mopts);
 		rmdir(prefix);
 		return -1;
@@ -2273,7 +2412,7 @@ static int prepare_cgroup_sfd(CgroupEntry *ce)
 				pr_perror("\tCan't make controller dir %s", paux);
 				return -1;
 			}
-			if (!ctrl->cnames[0][0] && kdat.has_fsopen) {
+			if (!ctrl->cnames[0][0]) {
 				if (mount_cgroup2_yard(paux))
 					return -1;
 			} else if (mount("none", paux, fstype, 0, opt) < 0) {

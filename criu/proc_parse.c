@@ -1531,6 +1531,66 @@ static void cure_path(char *path)
 	path[len - off] = 0;
 }
 
+/* A covered mountpoint may lead to a different mount. Check its ID. */
+int open_cgroup2_root(int *root_fd)
+{
+	struct bfd f = { .fd = -1 };
+	int exit_code = -1;
+	char *line;
+
+	*root_fd = -1;
+	f.fd = open_proc(PROC_SELF, "mountinfo");
+	if (f.fd < 0 || bfdopenr(&f))
+		return -1;
+
+	while ((line = breadline(&f))) {
+		int fd, id, actual, off = 0;
+		char *path, *end;
+
+		if (IS_ERR(line)) {
+			pr_err("Failed to read mountinfo\n");
+			goto out;
+		}
+		if (!strstr(line, " - cgroup2 "))
+			continue;
+		if (sscanf(line, "%d %*d %*s %n", &id, &off) != 1 || !off) {
+			pr_err("Bad cgroup2 mountinfo entry: '%s'\n", line);
+			goto out;
+		}
+		if (strncmp(line + off, "/ ", 2))
+			continue;
+		path = line + off + 2;
+		end = strchr(path, ' ');
+		if (!end)
+			goto out;
+		*end = '\0';
+		cure_path(path);
+		fd = open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+		if (fd < 0)
+			continue;
+		if (get_fd_mntid(fd, &actual)) {
+			close(fd);
+			goto out;
+		}
+		if (actual != id) {
+			close(fd);
+			continue;
+		}
+
+		/* Keep a read-only root only until we find a writable one. */
+		close_safe(root_fd);
+		*root_fd = fd;
+		if (strncmp(end + 1, "ro,", 3) && strncmp(end + 1, "ro ", 3))
+			break;
+	}
+	exit_code = 0;
+out:
+	if (exit_code)
+		close_safe(root_fd);
+	bclose(&f);
+	return exit_code;
+}
+
 static int parse_mountinfo_ent(char *str, struct mount_info *new, char **fsname)
 {
 	unsigned int kmaj, kmin;
