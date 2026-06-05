@@ -1916,6 +1916,7 @@ static int cr_dump_finish(int ret)
 	if (bfd_flush_images())
 		ret = -1;
 
+	fini_cgroup();
 	cgp_fini();
 
 	/*

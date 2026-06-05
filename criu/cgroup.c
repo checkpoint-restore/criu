@@ -53,6 +53,7 @@ static CgSetEntry **rst_sets;
 static unsigned int n_controllers;
 static CgControllerEntry **controllers;
 static char *cg_yard;
+static int cgroup2_fd = -1;
 static struct cg_set *root_cgset; /* Set root item lives in */
 static struct cg_set *criu_cgset; /* Set criu process lives in */
 static u32 cg_set_ids = 1;
@@ -628,8 +629,6 @@ err:
 	return -1;
 }
 
-static int has_root_cgroupv2 = -1;
-
 static bool has_root_cgroupv2_mount(void)
 {
 	union {
@@ -641,12 +640,9 @@ static bool has_root_cgroupv2_mount(void)
 		.size = MNT_ID_REQ_SIZE_VER1,
 		.param = STATMOUNT_SB_BASIC | STATMOUNT_MNT_ROOT,
 	};
+	bool is_root = false;
 	int ret;
 
-	if (has_root_cgroupv2 >= 0)
-		return has_root_cgroupv2;
-
-	has_root_cgroupv2 = 0;
 	if (!kdat.has_statmount)
 		return false;
 
@@ -684,15 +680,15 @@ static bool has_root_cgroupv2_mount(void)
 		const char *mnt_root = smbuf.sm.str + smbuf.sm.mnt_root;
 
 		if (smbuf.sm.sb_magic == CGROUP2_SUPER_MAGIC && !strcmp(mnt_root, "/"))
-			has_root_cgroupv2 = 1;
+			is_root = true;
 	}
 
 out:
 	pr_info("%s %s the root cgroupv2 mount\n",
 		SYS_FS_CGROUP_PATH,
-		has_root_cgroupv2 ? "is" : "is not");
+		is_root ? "is" : "is not");
 
-	return has_root_cgroupv2;
+	return is_root;
 }
 
 static int open_cgroupfs(struct cg_ctl *cc)
@@ -706,8 +702,7 @@ static int open_cgroupfs(struct cg_ctl *cc)
 		fd = sys_open_tree(AT_FDCWD, SYS_FS_CGROUP_PATH, OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
 		if (fd >= 0)
 			return fd;
-		pr_perror("Unable to open tree %s, falling back to mounting cgroup2", SYS_FS_CGROUP_PATH);
-		has_root_cgroupv2 = 0;
+		pr_pwarn("Unable to open tree %s, falling back to mounting cgroup2", SYS_FS_CGROUP_PATH);
 	}
 
 	if (kdat.has_fsopen)
@@ -796,10 +791,22 @@ static int collect_cgroups(struct list_head *ctls)
 				pr_perror("couldn't open %s", dir_path);
 				return -1;
 			}
+		} else if (!cc->name[0] && cgroup2_fd >= 0) {
+			fd = cgroup2_fd;
 		} else {
 			fd = open_cgroupfs(cc);
 			if (fd < 0)
 				return -1;
+
+			/* All cgroup sets in this dump share the same unified hierarchy. */
+			if (!cc->name[0]) {
+				if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+					pr_perror("Unable to set close-on-exec on the cgroup2 mount");
+					close(fd);
+					return -1;
+				}
+				cgroup2_fd = fd;
+			}
 		}
 
 		path_pref_len = snprintf(path, PATH_MAX, "/proc/self/fd/%d", fd);
@@ -820,7 +827,8 @@ static int collect_cgroups(struct list_head *ctls)
 		if (ret < 0)
 			pr_perror("failed walking %s for empty cgroups", path);
 
-		close_safe(&fd);
+		if (fd != cgroup2_fd)
+			close_safe(&fd);
 
 		if (ret < 0)
 			return ret;
@@ -1555,6 +1563,7 @@ int restore_task_cgroup(struct pstree_item *me)
 
 void fini_cgroup(void)
 {
+	close_safe(&cgroup2_fd);
 	if (!cg_yard)
 		return;
 
