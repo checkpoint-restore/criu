@@ -1156,8 +1156,8 @@ static inline u32 ppb_xfer_flags(struct page_xfer *xfer, struct page_pipe_buf *p
  *	aux_iov: {A,1}{B,1}{C,2}*{C+3,1}*
  */
 
-long handle_faulty_iov(int pid, struct iovec *riov, unsigned long faulty_index, struct iovec *bufvec,
-		       struct iovec *aux_iov, unsigned long *aux_len)
+static long handle_faulty_iov(int pid, struct iovec *riov, unsigned long faulty_index, struct iovec *bufvec,
+			      struct iovec *aux_iov, unsigned long *aux_len)
 {
 	struct iovec dummy;
 	ssize_t bytes_read;
@@ -1181,6 +1181,11 @@ long handle_faulty_iov(int pid, struct iovec *riov, unsigned long faulty_index, 
 			dummy.iov_base += PAGE_SIZE;
 			dummy.iov_len -= PAGE_SIZE;
 			continue;
+		}
+
+		if (!bytes_read || bytes_read % PAGE_SIZE) {
+			pr_err("Invalid page read of %zd bytes for pid %d\n", bytes_read, pid);
+			return -EIO;
 		}
 
 		/* A fault in the first iov can leave aux_iov empty. */
@@ -1207,8 +1212,8 @@ long handle_faulty_iov(int pid, struct iovec *riov, unsigned long faulty_index, 
  * This function will position start pointer to the latest
  * successfully read iov in iovec.
  */
-static unsigned long analyze_iov(ssize_t bytes_read, struct iovec *riov, unsigned long *index, struct iovec *aux_iov,
-				 unsigned long *aux_len)
+static void analyze_iov(ssize_t bytes_read, struct iovec *riov, unsigned long *index, struct iovec *aux_iov,
+			unsigned long *aux_len)
 {
 	ssize_t processed_bytes = 0;
 
@@ -1233,8 +1238,6 @@ static unsigned long analyze_iov(ssize_t bytes_read, struct iovec *riov, unsigne
 		riov[*index].iov_base += partial_read_bytes;
 		riov[*index].iov_len -= partial_read_bytes;
 	}
-
-	return 0;
 }
 
 /*
@@ -1253,7 +1256,7 @@ static unsigned long analyze_iov(ssize_t bytes_read, struct iovec *riov, unsigne
  * handle_faulty_iov function.
  */
 static long fill_userbuf(int pid, struct page_pipe_buf *ppb, struct iovec *bufvec, struct iovec *aux_iov,
-			 unsigned long *aux_len)
+			 unsigned long *aux_len, bool pre_dump)
 {
 	struct iovec *riov = ppb->iov;
 	ssize_t bytes_read;
@@ -1262,7 +1265,16 @@ static long fill_userbuf(int pid, struct page_pipe_buf *ppb, struct iovec *bufve
 
 	while (start < ppb->nr_segs) {
 		bytes_read = process_vm_readv(pid, bufvec, 1, &riov[start], ppb->nr_segs - start, 0);
+		if (!bytes_read || (bytes_read > 0 && bytes_read % PAGE_SIZE)) {
+			pr_err("Invalid page read of %zd bytes for pid %d\n", bytes_read, pid);
+			return -1;
+		}
 		if (bytes_read == -1) {
+			/* Only a pre-dump can recover omitted pages on a later pass. */
+			if (!pre_dump) {
+				pr_perror("Cannot read pages of frozen task %d", pid);
+				return -1;
+			}
 			if (errno == ESRCH) {
 				pr_debug("Target process PID:%d not found\n", pid);
 				return -ESRCH;
@@ -1286,8 +1298,7 @@ static long fill_userbuf(int pid, struct page_pipe_buf *ppb, struct iovec *bufve
 		}
 
 		if (bytes_read > 0) {
-			if (analyze_iov(bytes_read, riov, &start, aux_iov, aux_len) < 0)
-				return -1;
+			analyze_iov(bytes_read, riov, &start, aux_iov, aux_len);
 			bufvec->iov_base += bytes_read;
 			bufvec->iov_len -= bytes_read;
 			total_read += bytes_read;
@@ -1307,11 +1318,11 @@ static long fill_userbuf(int pid, struct page_pipe_buf *ppb, struct iovec *bufve
  * along with unmodified entries are present in aux_iov array.
  */
 
-int page_xfer_predump_pages(int pid, struct page_xfer *xfer, struct page_pipe *pp)
+int page_xfer_read_pages(int pid, struct page_xfer *xfer, struct page_pipe *pp, bool pre_dump)
 {
 	struct page_pipe_buf *ppb;
 	unsigned int cur_hole = 0, i;
-	long ret, bytes_read;
+	ssize_t ret, bytes_read;
 	unsigned long userbuf_len;
 	struct iovec bufvec;
 
@@ -1351,8 +1362,8 @@ int page_xfer_predump_pages(int pid, struct page_xfer *xfer, struct page_pipe *p
 		bufvec.iov_len = userbuf_len;
 		bufvec.iov_base = userbuf;
 
-		bytes_read = fill_userbuf(pid, ppb, &bufvec, aux_iov, &aux_len);
-		if (bytes_read == -ESRCH) {
+		bytes_read = fill_userbuf(pid, ppb, &bufvec, aux_iov, &aux_len, pre_dump);
+		if (pre_dump && bytes_read == -ESRCH) {
 			timing_stop(TIME_MEMDUMP);
 			munmap(userbuf, userbuf_len);
 			xfree(aux_iov);
@@ -1360,6 +1371,11 @@ int page_xfer_predump_pages(int pid, struct page_xfer *xfer, struct page_pipe *p
 		}
 		if (bytes_read < 0)
 			goto err;
+		if (!pre_dump && (unsigned long)bytes_read != ppb->pages_in * PAGE_SIZE) {
+			pr_err("Incomplete page read for pid %d: %zd bytes for %lu pages\n",
+			       pid, bytes_read, ppb->pages_in);
+			goto err;
+		}
 
 		bufvec.iov_base = userbuf;
 		bufvec.iov_len = bytes_read;
@@ -1392,7 +1408,7 @@ int page_xfer_predump_pages(int pid, struct page_xfer *xfer, struct page_pipe *p
 			if (xfer->write_pagemap(xfer, &iov, flags))
 				goto err;
 
-			if (xfer->write_pages(xfer, ppb->p[0], iov.iov_len))
+			if ((flags & PE_PRESENT) && xfer->write_pages(xfer, ppb->p[0], iov.iov_len))
 				goto err;
 		}
 

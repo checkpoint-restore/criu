@@ -1742,7 +1742,7 @@ static int cr_pre_dump_finish(int status, const InventoryEntry *parent_ie)
 
 		if (opts.pre_dump_mode == PRE_DUMP_READ) {
 			timing_stop(TIME_MEMWRITE);
-			ret = page_xfer_predump_pages(item->pid->real, &xfer, mem_pp);
+			ret = page_xfer_read_pages(item->pid->real, &xfer, mem_pp, true);
 		} else {
 			ret = page_xfer_dump_pages(&xfer, mem_pp);
 		}
