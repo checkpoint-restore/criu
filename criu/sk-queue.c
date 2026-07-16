@@ -172,23 +172,32 @@ int sk_queue_post_actions(void)
 			struct pstree_item *item, *found = NULL;
 			SkUcredEntry *ue = pkt->entry->ucred;
 
-			for_each_pstree_item(item) {
-				if (item->pid->real == ue->pid) {
-					found = item;
-					break;
+			if (ue->pid != 0) {
+				for_each_pstree_item(item) {
+					if (item->pid->real == ue->pid) {
+						found = item;
+						break;
+					}
 				}
 			}
 
-			if (!found) {
+			if (found) {
+				pr_debug("ucred: Fixup ucred pids %d -> %d\n",
+					 ue->pid, vpid(found));
+				ue->pid = vpid(found);
+			} else if (ue->pid != 0) {
 				pr_warn("ucred: Can't find process with pid %d, ignoring packet\n",
 					ue->pid);
 				goto next;
 			}
 
-			pr_debug("ucred: Fixup ucred pids %d -> %d\n",
-				 ue->pid, vpid(item));
-			ue->pid = vpid(item);
-
+			/*
+			 * A zero pid here means the skb has no struct pid (it
+			 * was queued while neither end could pass credentials),
+			 * or pid_vnr() could not name a live sender from our
+			 * pid namespace. Either way send_one_pkt() restores the
+			 * packet without credentials.
+			 */
 			ret = pb_write_one(img, pkt->entry, PB_SK_QUEUES);
 			if (ret < 0) {
 				ret = -EIO;
