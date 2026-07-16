@@ -99,6 +99,7 @@ struct kerndat_s {
 	/* PMD-mapped THP size, zero if hpage_pmd_size is not available */
 	unsigned long thp_pmd_size;
 	bool has_coredump_filter;
+	bool has_so_passpidfd;
 };
 
 extern struct kerndat_s kdat;
