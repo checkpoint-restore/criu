@@ -75,6 +75,7 @@ TST_NOFILE	:=				\
 		fd_from_pidfd			\
 		fdsize				\
 		sk-unix-dgram-pidfd		\
+		sk-unix-dgram-pidfd-cred	\
 		pipe00				\
 		pipe01				\
 		pipe02				\
