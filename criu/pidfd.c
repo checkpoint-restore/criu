@@ -1,5 +1,6 @@
 #include "common/lock.h"
 #include "imgset.h"
+#include "kerndat.h"
 #include "pidfd.h"
 #include "fdinfo.h"
 #include "pidfd.pb-c.h"
@@ -11,8 +12,10 @@
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/wait.h>
+#include <sys/prctl.h>
 #include <signal.h>
 #include "common/bug.h"
+#include "common/compiler.h"
 #include "rst-malloc.h"
 #include "rst_info.h"
 #include "fs-magic.h"
@@ -26,6 +29,11 @@
 #define PIDFD_THREAD O_EXCL
 #endif
 
+/* glibc has it, musl does not. */
+#ifndef W_EXITCODE
+#define W_EXITCODE(ret, sig) ((ret) << 8 | (sig))
+#endif
+
 struct pidfd_info {
 	PidfdEntry *pidfe;
 	struct file_desc d;
@@ -37,6 +45,8 @@ struct pidfd_info {
 struct dead_pidfd {
 	uint64_t ino;
 	int creator_id;
+	/* wait(2) status the stand-in dies with */
+	int status;
 
 	struct hlist_node hash;
 	struct pidfd_info *list;
@@ -76,6 +86,7 @@ static struct dead_pidfd *new_dead_pidfd(uint64_t ino)
 
 	INIT_HLIST_NODE(&dead->hash);
 	dead->ino = ino;
+	dead->status = W_EXITCODE(0, SIGKILL);
 	dead->creator_id = INT_MAX;
 	if (dead->ino)
 		hlist_add_head(&dead->hash, &dead_pidfd_hash[dead->ino % DEAD_PIDFD_HASH_SIZE]);
@@ -180,6 +191,7 @@ static void pr_info_pidfd(char *action, PidfdEntry *pidfe)
 static int dump_one_pidfd(int pidfd, u32 id, const struct fd_parms *p)
 {
 	struct pidfd_dump_info pidfd_info = {.pidfe = PIDFD_ENTRY__INIT};
+	PidfsAttrEntry attr = PIDFS_ATTR_ENTRY__INIT;
 	FileEntry fe = FILE_ENTRY__INIT;
 	uint64_t ino;
 
@@ -211,6 +223,23 @@ static int dump_one_pidfd(int pidfd, u32 id, const struct fd_parms *p)
 		return -1;
 	}
 
+	/* A reaped task: save its exit status for the stand-in. */
+	if (pidfd_info.pid == -1 && kdat.has_pidfd_get_info) {
+		int ret, exit_code;
+
+		ret = pidfd_query_exit(pidfd, &exit_code);
+		if (ret < 0) {
+			pr_err("Can't get the exit status of a dead process\n");
+			return -1;
+		}
+
+		if (ret > 0) {
+			attr.has_exit_code = true;
+			attr.exit_code = exit_code;
+			pidfd_info.pidfe.attr = &attr;
+		}
+	}
+
 	pidfd_info.pidfe.id = id;
 	pidfd_info.pidfe.flags = (p->flags & ~O_RDWR);
 	pidfd_info.pidfe.fown = (FownEntry *)&p->fown;
@@ -233,21 +262,94 @@ static int pidfd_open(pid_t pid, int flags)
 	return syscall(__NR_pidfd_open, pid, flags);
 }
 
-static int create_tmp_process(void)
+/* A stand-in raises the signal with SIG_DFL, so it must be one that kills. */
+static bool sig_kills_by_default(int sig)
 {
+	if (sig <= 0 || sig >= NSIG)
+		return false;
+
+	switch (sig) {
+	case SIGCHLD:
+	case SIGCONT:
+	case SIGURG:
+	case SIGWINCH:
+	case SIGSTOP:
+	case SIGTSTP:
+	case SIGTTIN:
+	case SIGTTOU:
+		return false;
+	}
+
+	return true;
+}
+
+static int dead_pidfd_set_status(struct dead_pidfd *dead, PidfsAttrEntry *attr)
+{
+	int status;
+
+	if (!attr || !attr->has_exit_code)
+		return 0;
+
+	status = attr->exit_code;
+	if (!WIFEXITED(status) && !(WIFSIGNALED(status) && sig_kills_by_default(WTERMSIG(status)))) {
+		pr_err("A process can't die with status %#x\n", status);
+		return -1;
+	}
+
+	/* The stand-in dumps no core, so leave out the core dump bit. */
+	dead->status = WIFSIGNALED(status) ? W_EXITCODE(0, WTERMSIG(status)) : status;
+	return 0;
+}
+
+/* Tells a temporary process to die. */
+#define TMP_PROCESS_DIE SIGUSR1
+
+static void NORETURN die_with_status(int status)
+{
+	sigset_t set;
+	int sig;
+
+	if (WIFEXITED(status))
+		_exit(WEXITSTATUS(status));
+
+	sig = WTERMSIG(status);
+	sigemptyset(&set);
+	sigaddset(&set, sig);
+	prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+	signal(sig, SIG_DFL);
+	sigprocmask(SIG_UNBLOCK, &set, NULL);
+	raise(sig);
+	_exit(1);
+}
+
+/* Fork a process that dies with @status on TMP_PROCESS_DIE. */
+static int create_tmp_process(int status)
+{
+	pid_t parent = getpid();
 	int tmp_process;
 	tmp_process = fork();
 	if (tmp_process < 0) {
 		pr_perror("Could not fork");
 		return -1;
 	} else if (tmp_process == 0) {
-		while(1)
-			sleep(1);
+		sigset_t set;
+		int sig;
+
+		prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
+		if (getppid() != parent)
+			_exit(1);
+
+		/* Restore blocks all signals but SIGCHLD, so none is lost. */
+		sigemptyset(&set);
+		sigaddset(&set, TMP_PROCESS_DIE);
+		if (sigwait(&set, &sig))
+			_exit(1);
+		die_with_status(status);
 	}
 	return tmp_process;
 }
 
-static int kill_helper(pid_t pid)
+static int kill_helper(pid_t pid, int expected)
 {
 	int status;
 	sigset_t blockmask, oldmask;
@@ -265,7 +367,7 @@ static int kill_helper(pid_t pid)
 		goto err;
 	}
 
-	if (kill(pid, SIGKILL) < 0) {
+	if (kill(pid, TMP_PROCESS_DIE) < 0) {
 		pr_perror("Could not kill temporary process with pid: %d", pid);
 		goto err_unblock;
 	}
@@ -281,13 +383,8 @@ static int kill_helper(pid_t pid)
 		goto err;
 	}
 
-	if (!WIFSIGNALED(status)) {
-		pr_err("Expected temporary process to be terminated by a signal\n");
-		goto err;
-	}
-
-	if (WTERMSIG(status) != SIGKILL) {
-		pr_err("Expected temporary process to be terminated by SIGKILL\n");
+	if (status != expected) {
+		pr_err("Temporary process died with status %#x instead of %#x\n", status, expected);
 		goto err;
 	}
 
@@ -297,6 +394,36 @@ err_unblock:
 		pr_perror("Cannot clear blocked signals");
 err:
 	return -1;
+}
+
+/*
+ * Get the pid of a stand-in for @dead. It lives until dead_pidfd_put().
+ *
+ * The stand-in lives in the pid namespace being restored while other tasks
+ * may be creating threads via ns_last_pid: the pid it takes may be one they
+ * need. Keep it under the last_pid lock from fork to reaping, as
+ * call_helper_process() does.
+ */
+static pid_t dead_pidfd_get(struct dead_pidfd *dead)
+{
+	pid_t pid;
+
+	lock_last_pid();
+	pid = create_tmp_process(dead->status);
+	if (pid < 0)
+		unlock_last_pid();
+
+	return pid;
+}
+
+static int dead_pidfd_put(struct dead_pidfd *dead, pid_t pid)
+{
+	int ret;
+
+	ret = kill_helper(pid, dead->status);
+	unlock_last_pid();
+
+	return ret;
 }
 
 static int open_one_pidfd(struct file_desc *d, int *new_fd)
@@ -329,17 +456,9 @@ static int open_one_pidfd(struct file_desc *d, int *new_fd)
 		goto out;
 	}
 
-	/*
-	 * The temporary process lives in the pid namespace being restored
-	 * while other tasks may be creating threads via ns_last_pid: the
-	 * pid it takes may be one they need. Keep it under the last_pid
-	 * lock from fork to reaping, as call_helper_process() does.
-	 */
-	lock_last_pid();
-
-	pid = create_tmp_process();
+	pid = dead_pidfd_get(dead);
 	if (pid < 0)
-		goto err_unlock;
+		goto err;
 
 	for (child = dead->list; child; child = child->next) {
 		if (child == info)
@@ -347,13 +466,13 @@ static int open_one_pidfd(struct file_desc *d, int *new_fd)
 		pidfd = pidfd_open(pid, child->pidfe->flags);
 		if (pidfd < 0) {
 			pr_perror("Could not open pidfd for %d", child->pidfe->nspid);
-			goto err_kill;
+			goto err_put;
 		}
 
 		if (send_desc_to_peer(pidfd, &child->d)) {
 			pr_perror("Can't send file descriptor");
 			close(pidfd);
-			goto err_kill;
+			goto err_put;
 		}
 		close(pidfd);
 	}
@@ -361,14 +480,12 @@ static int open_one_pidfd(struct file_desc *d, int *new_fd)
 	pidfd = pidfd_open(pid, info->pidfe->flags);
 	if (pidfd < 0) {
 		pr_perror("Could not open pidfd for %d", info->pidfe->nspid);
-		goto err_kill;
+		goto err_put;
 	}
-	if (kill_helper(pid)) {
+	if (dead_pidfd_put(dead, pid)) {
 		close(pidfd);
-		goto err_unlock;
+		goto err;
 	}
-
-	unlock_last_pid();
 out:
 	if (rst_file_params(pidfd, info->pidfe->fown, info->pidfe->flags)) {
 		close(pidfd);
@@ -377,10 +494,8 @@ out:
 
 	*new_fd = pidfd;
 	return 0;
-err_kill:
-	kill_helper(pid);
-err_unlock:
-	unlock_last_pid();
+err_put:
+	dead_pidfd_put(dead, pid);
 err:
 	pr_err("Can't create pidfd %#08x NSpid: %d flags: %u\n",
 	   info->pidfe->id, info->pidfe->nspid, info->pidfe->flags);
@@ -413,6 +528,9 @@ static int collect_one_pidfd(void *obj, ProtobufCMessage *msg, struct cr_img *i)
 		if (!dead)
 			return -1;
 	}
+
+	if (dead_pidfd_set_status(dead, info->pidfe->attr))
+		return -1;
 
 	info->dead = dead;
 	info->next = dead->list;
