@@ -2,6 +2,8 @@
 
 syntax = "proto2";
 
+import "pidfs.proto";
+
 message scm_entry {
 	required uint32			type		= 1;
 	repeated uint32			rights		= 2;
@@ -20,4 +22,8 @@ message sk_packet_entry {
 	// optional bytes		addr	= 3;
 	repeated scm_entry	scm		= 4;
 	optional sk_ucred_entry	ucred	= 128;
+	// pidfs state of the skb's sender, set only when the sender was dead
+	// at dump time. ucred.pid is 0 then; restore sends the packet with
+	// the pid of a stand-in process that dies the same way.
+	optional pidfs_attr_entry dead_pid	= 129;
 }
