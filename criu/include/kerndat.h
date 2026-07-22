@@ -100,6 +100,7 @@ struct kerndat_s {
 	unsigned long thp_pmd_size;
 	bool has_coredump_filter;
 	bool has_so_passpidfd;
+	bool has_pidfd_get_info;
 };
 
 extern struct kerndat_s kdat;
