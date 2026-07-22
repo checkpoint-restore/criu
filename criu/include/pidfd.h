@@ -6,6 +6,7 @@
 
 #include "files.h"
 #include "pidfd.pb-c.h"
+#include "pidfs.pb-c.h"
 
 /*
  * PIDFD_GET_INFO came in Linux 6.13, PIDFD_INFO_EXIT in 6.15. The kernel
@@ -37,6 +38,30 @@ struct criu_pidfd_info {
 #ifndef FS_IOC_GETVERSION
 #define FS_IOC_GETVERSION _IOR('v', 1, long)
 #endif
+
+/*
+ * A reaped process lives on as its struct pid: in a pidfd, or in an skb it
+ * sent. Restore forks a stand-in process for each such struct pid, lets every
+ * reference to it be restored, then makes the stand-in die the way the
+ * original did, so the references end up stale with the same exit status.
+ *
+ * Stand-ins are keyed on the pidfs inode number, which tells struct pids
+ * apart. One table serves all tasks, as references to one dead process can
+ * be in several of them:
+ *
+ *  - dead_pid_add() registers a reference while images are collected;
+ *  - dead_pid_prepare() moves the table to shared memory before the tree
+ *    is forked;
+ *  - dead_pid_fork_all() forks the stand-ins in the root task once the
+ *    tree exists and before files are restored;
+ *  - dead_pid_get() gives a stand-in's pid to any task;
+ *  - dead_pid_put_all() kills and reaps them once all files are restored.
+ */
+extern int dead_pid_add(uint64_t ino, bool has_ino, PidfsAttrEntry *attr);
+extern int dead_pid_prepare(void);
+extern int dead_pid_fork_all(void);
+extern int dead_pid_put_all(void);
+extern pid_t dead_pid_get(int idx);
 
 extern const struct fdtype_ops pidfd_dump_ops;
 extern struct collect_image_info pidfd_cinfo;

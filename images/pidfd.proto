@@ -3,6 +3,7 @@
 syntax = "proto2";
 
 import "fown.proto";
+import "pidfs.proto";
 
 message pidfd_entry {
 	required uint32		id		= 1;
@@ -14,4 +15,7 @@ message pidfd_entry {
 	required uint32		flags		= 3;
 	required int32		nspid		= 4;
 	required fown_entry	fown		= 5;
+	// pidfs state of the struct pid, set only for a reaped task
+	// (nspid == -1).
+	optional pidfs_attr_entry	attr		= 6;
 }

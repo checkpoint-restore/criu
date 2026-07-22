@@ -380,6 +380,11 @@ static int root_prepare_shared(void)
 	if (ret)
 		goto err;
 
+	/* All references to dead processes are collected by now. */
+	ret = dead_pid_prepare();
+	if (ret)
+		goto err;
+
 	show_saved_files();
 err:
 	return ret;
@@ -1709,6 +1714,10 @@ static int __restore_task_with_children(void *_arg)
 
 		/* streamer serves each image once, one at a time; asyncd reads in parallel. */
 		if (!opts.stream && start_asyncd())
+			goto err;
+
+		/* The tree exists and no file is restored yet. */
+		if (dead_pid_fork_all())
 			goto err;
 
 		__restore_switch_stage(CR_STATE_PRE_RESTORER);
@@ -3377,6 +3386,9 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 	if (current->parent == NULL) {
 		/* Wait when all tasks restored all files */
 		if (restore_wait_other_tasks())
+			goto err_nv;
+		/* Every reference to a dead process is restored now. */
+		if (dead_pid_put_all())
 			goto err_nv;
 		if (root_ns_mask & CLONE_NEWNS && remount_readonly_mounts())
 			goto err_nv;
