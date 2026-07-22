@@ -12,6 +12,7 @@
 #include <limits.h>
 
 #include "int.h"
+#include "types.h"
 #include "common/compiler.h"
 #include "cr_options.h"
 #include "cr-errno.h"
@@ -871,6 +872,32 @@ free:
 	return ret < 0 ? ret : nr_inprogress;
 }
 
+static void clear_futex_robust_list(const struct pstree_item *item)
+{
+	unsigned long n = 0;
+	int i;
+
+	for (i = 0; i < item->nr_threads; i++) {
+		CoreEntry *core;
+		ThreadCoreEntry *tc;
+
+		if (!item->core || !item->core[i] || !item->core[i]->thread_core)
+			continue;
+
+		core = item->core[i];
+		tc = core->thread_core;
+		/* The kernel reports a length even if there is no list */
+		if (tc->futex_rla_len == 0 || tc->futex_rla == 0)
+			continue;
+
+		/* zero out robust_list_head->list. */
+		if (ptrace_poke_area(item->threads[i].real, &n,
+				     decode_pointer(tc->futex_rla), sizeof(n)))
+			pr_err("Unable to reset the robust list for %d\n",
+			       item->threads[i].real);
+	}
+}
+
 static void unseize_task_and_threads(const struct pstree_item *item, int st)
 {
 	int i;
@@ -942,6 +969,17 @@ void pstree_switch_state(struct pstree_item *root_item, int st)
 	freezer_detach();
 
 	pr_info("Unfreezing tasks into %d\n", st);
+	/*
+	 * Do this for all tasks before killing any of them: when the init of
+	 * a pid namespace dies, the kernel kills the rest of the namespace.
+	 */
+	if (st == TASK_DEAD) {
+		for_each_pstree_item(item) {
+			if (item->pid->state != TASK_DEAD)
+				clear_futex_robust_list(item);
+		}
+	}
+
 	for_each_pstree_item(item)
 		unseize_task_and_threads(item, st);
 
