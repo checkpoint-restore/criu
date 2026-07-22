@@ -239,7 +239,9 @@ static int pidfd_open(pid_t pid, int flags)
  */
 struct dead_pid {
 	uint64_t ino;
+	uint32_t dump_pid;
 	bool has_ino;
+	bool has_dump_pid;
 	bool has_status;
 	int status;
 	pid_t pid;
@@ -252,11 +254,17 @@ static unsigned int nr_dead_pids;
 static struct dead_pid *dead_pids_buf;
 static unsigned int dead_pids_cap;
 
-/* Entries with an ino match on it. Entries without one match nothing. */
-static bool dead_pid_matches(struct dead_pid *dp, uint64_t ino, bool has_ino)
+/*
+ * Entries with an ino match on it. Entries without one match on the dump
+ * host pid, and never match an entry that has an ino.
+ */
+static bool dead_pid_matches(struct dead_pid *dp, uint64_t ino, bool has_ino, uint32_t dump_pid,
+			     bool has_dump_pid)
 {
 	if (has_ino)
 		return dp->has_ino && dp->ino == ino;
+	if (has_dump_pid)
+		return !dp->has_ino && dp->has_dump_pid && dp->dump_pid == dump_pid;
 	return false;
 }
 
@@ -283,13 +291,18 @@ static bool sig_kills_by_default(int sig)
 
 /*
  * Register a reference to a dead struct pid and return the index of its
- * stand-in. An entry without an ino gets a stand-in of its own. @attr may be
- * NULL.
+ * stand-in. Without an ino, @attr's dump host pid is the key; an entry with
+ * neither gets a stand-in of its own. @attr may be NULL.
+ *
+ * pidfd files are collected in criu (crtools_prepare_shared()), packets in the
+ * root task (root_prepare_shared()), which inherits the table by fork.
  */
 int dead_pid_add(uint64_t ino, bool has_ino, PidfsAttrEntry *attr)
 {
 	bool has_status = attr && attr->has_exit_code;
 	int status = has_status ? attr->exit_code : W_EXITCODE(0, SIGKILL);
+	bool has_dump_pid = attr && attr->has_dump_pid;
+	uint32_t dump_pid = has_dump_pid ? attr->dump_pid : 0;
 	struct dead_pid *dp;
 	unsigned int i;
 
@@ -310,11 +323,20 @@ int dead_pid_add(uint64_t ino, bool has_ino, PidfsAttrEntry *attr)
 
 	for (i = 0; i < nr_dead_pids; i++) {
 		dp = &dead_pids_buf[i];
-		if (!dead_pid_matches(dp, ino, has_ino))
+		if (!dead_pid_matches(dp, ino, has_ino, dump_pid, has_dump_pid))
 			continue;
+		/*
+		 * Another reference may know the exit status: before Linux
+		 * 6.17 a packet of a reaped sender yields no pidfd to read
+		 * it from.
+		 */
 		if (has_status && !dp->has_status) {
 			dp->has_status = true;
 			dp->status = status;
+		} else if (has_status && dp->status != status) {
+			/* Only a dump host pid match can disagree like this. */
+			pr_warn("Dead pid %u is claimed to have died both as %#x and as %#x, keeping the first\n",
+				i, dp->status, status);
 		}
 		return i;
 	}
@@ -330,12 +352,16 @@ int dead_pid_add(uint64_t ino, bool has_ino, PidfsAttrEntry *attr)
 	dp = &dead_pids_buf[nr_dead_pids];
 	dp->ino = ino;
 	dp->has_ino = has_ino;
+	dp->dump_pid = dump_pid;
+	dp->has_dump_pid = has_dump_pid;
 	dp->has_status = has_status;
 	dp->status = status;
 	dp->pid = 0;
 
 	if (has_ino)
 		pr_debug("Dead pid %u is the struct pid with ino %" PRIu64 "\n", nr_dead_pids, ino);
+	else if (has_dump_pid)
+		pr_debug("Dead pid %u has no ino, keyed on dump host pid %u\n", nr_dead_pids, dump_pid);
 	else
 		pr_debug("Dead pid %u is of unknown identity\n", nr_dead_pids);
 
