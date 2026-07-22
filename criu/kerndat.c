@@ -57,6 +57,7 @@
 #include "mount-v2.h"
 #include "util-caps.h"
 #include "pagemap_scan.h"
+#include "pidfd.h"
 
 struct kerndat_s kdat = {};
 volatile int dummy_var;
@@ -1105,6 +1106,48 @@ static int kerndat_has_so_passpidfd(void)
 err:
 	close(sock);
 	return exit_code;
+}
+
+/*
+ * PIDFD_GET_INFO is Linux 6.13, but PIDFD_INFO_EXIT only came in 6.15, so
+ * probe a reaped child rather than the ioctl itself.
+ */
+static int kerndat_has_pidfd_get_info(void)
+{
+	int pidfd, exit_code, status, ret = 0;
+	pid_t pid;
+
+	kdat.has_pidfd_get_info = false;
+
+	pid = fork();
+	if (pid < 0) {
+		pr_perror("Unable to fork a child to probe PIDFD_GET_INFO");
+		return -1;
+	}
+	if (pid == 0)
+		_exit(0);
+
+	pidfd = syscall(SYS_pidfd_open, pid, 0);
+	if (pidfd < 0)
+		/* Without pidfd_open() there is certainly no PIDFD_GET_INFO. */
+		pr_debug("pidfd_open() is not supported, so neither is PIDFD_GET_INFO\n");
+
+	if (waitpid(pid, &status, 0) != pid) {
+		pr_perror("Unable to reap the PIDFD_GET_INFO probe child");
+		ret = -1;
+		goto out;
+	}
+
+	if (pidfd >= 0 && pidfd_query_exit(pidfd, &exit_code) > 0) {
+		if (WIFEXITED(exit_code) && WEXITSTATUS(exit_code) == 0)
+			kdat.has_pidfd_get_info = true;
+		else
+			pr_warn("PIDFD_GET_INFO reports status %#x for a child that exited with 0\n", exit_code);
+	}
+out:
+	if (pidfd >= 0)
+		close(pidfd);
+	return ret;
 }
 
 static int kerndat_has_move_mount_set_group(void)
@@ -2263,6 +2306,10 @@ int kerndat_init(void)
 	}
 	if (!ret && kerndat_has_so_passpidfd()) {
 		pr_err("kerndat_has_so_passpidfd failed when initializing kerndat.\n");
+		ret = -1;
+	}
+	if (!ret && kerndat_has_pidfd_get_info()) {
+		pr_err("kerndat_has_pidfd_get_info failed when initializing kerndat.\n");
 		ret = -1;
 	}
 	if (!ret && kerndat_has_openat2()) {
