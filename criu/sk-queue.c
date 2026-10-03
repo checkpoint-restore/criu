@@ -650,6 +650,7 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 	int ret, size, orig_peek_off;
 	int exit_code = -1;
 	int passcred_set = 0;
+	int passpidfd_set = 0;
 	void *data;
 	socklen_t tmp;
 
@@ -701,6 +702,9 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 	 *
 	 * With SO_PASSPIDFD alone a peek gives no uid and gid, so turn on
 	 * SO_PASSCRED for it.
+	 *
+	 * With SO_PASSCRED alone it gives no SCM_PIDFD, which tells whether
+	 * the sender is dead, so turn on SO_PASSPIDFD too.
 	 */
 	if (kdat.has_so_passpidfd) {
 		int passpidfd = 0, passcred = 0;
@@ -718,6 +722,14 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 				goto err_set_sock;
 			passcred_set = 1;
 		}
+
+		if (passcred && !passpidfd) {
+			int one = 1;
+
+			if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSPIDFD, &one))
+				goto err_set_sock;
+			passpidfd_set = 1;
+		}
 	}
 
 	while (1) {
@@ -734,6 +746,12 @@ err_set_sock:
 		int zero = 0;
 
 		if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSCRED, &zero))
+			exit_code = -1;
+	}
+	if (passpidfd_set) {
+		int zero = 0;
+
+		if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSPIDFD, &zero))
 			exit_code = -1;
 	}
 	/*
