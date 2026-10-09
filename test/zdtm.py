@@ -2622,10 +2622,11 @@ def get_test_desc(tname):
     return default_test
 
 
-def self_checkskip(tname):
+def self_checkskip(tname, sibling):
     chs = tname + '.checkskip'
     if os.access(chs, os.X_OK):
-        ch = subprocess.Popen([chs])
+        env = dict(os.environ, ZDTM_SIBLING="1" if sibling else "0")
+        ch = subprocess.Popen([chs], env=env)
         return not ch.wait() == 0
 
     return False
@@ -2812,7 +2813,7 @@ def run_tests(opts):
                 launcher.skip(t, "CUDA checkpoint plugin not enabled")
                 continue
 
-            if self_checkskip(t):
+            if self_checkskip(t, opts['sibling']):
                 launcher.skip(t, "checkskip failed")
                 continue
 

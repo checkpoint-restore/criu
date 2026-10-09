@@ -1,0 +1,18 @@
+#!/bin/bash
+set -e
+
+creator=()
+if [ "$(id -u)" = 0 ]; then
+	uid=${SUDO_UID:-65534}
+	gid=${SUDO_GID:-65534}
+	[ "$uid" != 0 ] || uid=65534
+	[ "$gid" != 0 ] || gid=65534
+	creator=(setpriv --reuid "$uid" --regid "$gid" --clear-groups)
+fi
+"${creator[@]}" unshare --user --map-root-user --mount --propagation private true
+
+# A CLI sibling has no libcriu parent to reap a fallback helper.
+# Probe before forking init, while the new PID namespace is empty.
+if [ "${ZDTM_SIBLING:-0}" = 1 ]; then
+	unshare --pid sh -c 'exec 3</proc/self/ns/pid_for_children'
+fi
