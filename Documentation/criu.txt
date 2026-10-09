@@ -238,6 +238,13 @@ In other words, do not use it unless really needed.
     Note to restore external resources, either *--external* or *--inherit-fd*
     is used, depending on resource type.
 
+*--external binfmt_misc*::
+    On kernels with sandboxed binfmt_misc, use this option when the
+    target shares the caller's user namespace and the caller manages
+    the registrations. Without it CRIU rejects the shared state. When
+    dumping a new user namespace, CRIU saves its private registrations
+    even if this option is present.
+
 *--external* **mnt[**__mountpoint__**]:**__name__::
     Dump an external bind mount referenced by 'mountpoint', saving it
     to image under the identifier 'name'.
