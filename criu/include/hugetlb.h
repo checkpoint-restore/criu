@@ -3,6 +3,7 @@
 
 #include <sys/types.h>
 #include <stddef.h>
+#include <stdio.h>
 
 #include "vma.h"
 
@@ -50,6 +51,7 @@ struct htlb_info {
 
 extern struct htlb_info hugetlb_info[HUGETLB_MAX];
 
+int shm_hugetlb_flag_from_smaps(FILE *f, unsigned long addr, unsigned long end, int *hugetlb_flag);
 int is_hugetlb_dev(dev_t dev, int *hugetlb_size_flag);
 int can_dump_with_memfd_hugetlb(dev_t dev, int *hugetlb_size_flag, const char *file_path, struct vma_area *vma);
 unsigned long get_size_from_hugetlb_flag(int flag);

@@ -9,6 +9,7 @@
 #include <sched.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
+#include <sys/shm.h>
 
 #include "log.h"
 #include "util.h"
@@ -19,6 +20,7 @@
 #include "pagemap.h"
 #include "broker.h"
 #include "userns-broker.h"
+#include "hugetlb.h"
 #include "mount.h"
 #include "cr_options.h"
 #include "plugin.h"
@@ -245,6 +247,31 @@ static void test_plugin_options(void)
 	assert(plugin_argv[1] == NULL);
 
 	cr_plugin_options_clear();
+}
+
+static void test_shm_smaps(void)
+{
+	const char *cases[] = {
+		"1000-2000 rw-s\nKernelPageSize: 4 kB\nVmFlags: rd wr sh\n",
+		"1000-2000 rw-s\nKernelPageSize: 2048 kB\nVmFlags: rd ht\n",
+		"1000-2000 rw-s\nKernelPageSize: 3 kB\nVmFlags: ht rd\n",
+		"1000-2000 rw-s\n",
+		"1000-2000 rw-s\nVmFlags: rd h",
+		"1000-2000 rw-s\n2000-3000 rw-s\nVmFlags: rd wr\n",
+	};
+	int expected[] = { 0, 1, -1, -1, -1, -1 };
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		int flag = 0;
+		FILE *f = fmemopen((void *)cases[i], strlen(cases[i]), "r");
+
+		assert(f);
+		assert(shm_hugetlb_flag_from_smaps(f, 0x1000, 0x2000, &flag) == expected[i]);
+		if (expected[i] == 1)
+			assert(flag == (SHM_HUGETLB | MAP_HUGETLB_2MB));
+		fclose(f);
+	}
 }
 
 static void test_broker_namespace_identity(void)
@@ -719,6 +746,7 @@ int main(int argc, char *argv[], char *envp[])
 	test_broker_namespace_identity();
 	assert(bind_restrictions_satisfied(MS_NOSYMFOLLOW, MS_NOSYMFOLLOW | MS_RDONLY));
 	assert(!bind_restrictions_satisfied(MS_NOSYMFOLLOW, MS_RDONLY));
+	test_shm_smaps();
 	test_plugin_dispatch_all();
 	test_plugin_options();
 

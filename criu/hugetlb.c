@@ -1,3 +1,9 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/shm.h>
+
+#include "log.h"
 #include "hugetlb.h"
 #include "kerndat.h"
 #include "sizes.h"
@@ -57,4 +63,63 @@ unsigned long get_size_from_hugetlb_flag(int flag)
 			return hugetlb_info[i].size;
 
 	return -1;
+}
+
+int shm_hugetlb_flag_from_smaps(FILE *f, unsigned long addr, unsigned long end, int *hugetlb_flag)
+{
+	unsigned long start, stop, kpage_size = 0;
+	bool in_vma = false, have_flags = false, hugetlb = false;
+	char *line = NULL;
+	size_t len = 0;
+	int i, ret = -1;
+
+	while (getline(&line, &len, f) > 0) {
+		if (sscanf(line, "%lx-%lx", &start, &stop) == 2) {
+			if (in_vma)
+				break;
+			in_vma = start == addr && stop == end;
+			continue;
+		}
+
+		if (!in_vma)
+			continue;
+
+		if (sscanf(line, "KernelPageSize: %lu kB", &kpage_size) == 1)
+			continue;
+		if (!strncmp(line, "VmFlags:", 8)) {
+			char *flag, *save;
+
+			if (!strchr(line, '\n'))
+				break;
+			for (flag = strtok_r(line + 8, " \t\n", &save); flag; flag = strtok_r(NULL, " \t\n", &save)) {
+				have_flags = true;
+				if (!strcmp(flag, "ht"))
+					hugetlb = true;
+			}
+			break;
+		}
+	}
+
+	if (ferror(f) || !in_vma || !have_flags) {
+		pr_err("Incomplete IPC shm mapping %#lx-%#lx in smaps\n", addr, end);
+		goto out;
+	}
+
+	if (!hugetlb) {
+		ret = 0;
+		goto out;
+	}
+
+	for (i = 0; i < HUGETLB_MAX; i++) {
+		if (kpage_size && hugetlb_info[i].size / 1024 == kpage_size) {
+			*hugetlb_flag = hugetlb_info[i].flag | SHM_HUGETLB;
+			ret = 1;
+			goto out;
+		}
+	}
+
+	pr_err("Can't map IPC shm hugepage size %lu kB to shm flag\n", kpage_size);
+out:
+	free(line);
+	return ret;
 }

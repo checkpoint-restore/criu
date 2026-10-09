@@ -2,6 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#include <errno.h>
+#include <stdbool.h>
 #include <sys/wait.h>
 #include <sys/msg.h>
 #include <sys/sem.h>
@@ -14,6 +16,7 @@
 #include "namespaces.h"
 #include "sysctl.h"
 #include "ipc_ns.h"
+#include "hugetlb.h"
 #include "shmem.h"
 #include "types.h"
 
@@ -381,6 +384,32 @@ static int dump_shm_hugetlb_flag(IpcShmEntry *shm, int id, unsigned long size)
 
 	ret = stat(path, &st);
 	if (ret < 0) {
+		/*
+		 * Unprivileged userns dump cannot stat map_files links
+		 * (EPERM). Check smaps before falling back so hugetlb
+		 * segments are not silently restored as normal shm.
+		 */
+		if (errno == EPERM && (opts.unprivileged || in_noninitial_userns())) {
+			FILE *smaps;
+
+			pr_warn("Can't stat map_files for IPC shm %#lx-%#lx: %m, checking smaps\n",
+				(unsigned long)addr, (unsigned long)addr + size);
+			smaps = fopen_proc(PROC_SELF, "smaps");
+
+			if (!smaps)
+				goto detach;
+			ret = shm_hugetlb_flag_from_smaps(smaps, (unsigned long)addr, (unsigned long)addr + size,
+							  &hugetlb_flag);
+			fclose(smaps);
+			if (ret < 0)
+				goto detach;
+			if (ret > 0) {
+				shm->has_hugetlb_flag = true;
+				shm->hugetlb_flag = hugetlb_flag;
+			}
+			exit_code = 0;
+			goto detach;
+		}
 		pr_perror("Can't stat map_files");
 		goto detach;
 	}
