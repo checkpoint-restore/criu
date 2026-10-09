@@ -19,6 +19,7 @@
 #include "pagemap.h"
 #include "broker.h"
 #include "userns-broker.h"
+#include "mount.h"
 #include "cr_options.h"
 #include "plugin.h"
 
@@ -716,6 +717,8 @@ int main(int argc, char *argv[], char *envp[])
 	test_pagemap_offset_alignment();
 	test_userns_broker_messages();
 	test_broker_namespace_identity();
+	assert(bind_restrictions_satisfied(MS_NOSYMFOLLOW, MS_NOSYMFOLLOW | MS_RDONLY));
+	assert(!bind_restrictions_satisfied(MS_NOSYMFOLLOW, MS_RDONLY));
 	test_plugin_dispatch_all();
 	test_plugin_options();
 

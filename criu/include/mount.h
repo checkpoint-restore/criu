@@ -2,6 +2,7 @@
 #define __CR_MOUNT_H__
 
 #include <sys/types.h>
+#include <sys/mount.h>
 
 #include "common/list.h"
 
@@ -24,6 +25,21 @@ struct ns_id;
  */
 #define MS_MNT_KNOWN_FLAGS                                                                                      \
 	(MS_NOSUID | MS_NOEXEC | MS_NODEV | MS_NOATIME | MS_NODIRATIME | MS_RELATIME | MS_RDONLY | MS_NOSYMFOLLOW)
+
+static inline bool bind_restrictions_satisfied(unsigned long flags, unsigned long current_flags)
+{
+	const unsigned long restrictive = MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOSYMFOLLOW;
+	const unsigned long atime_flags = MS_NODIRATIME | MS_NOATIME | MS_RELATIME | MS_STRICTATIME;
+	unsigned long required = flags & restrictive;
+
+	/* The external provider owns locked atime policy, but CRIU must never
+	 * accept a bind which lost a requested security restriction or contains
+	 * another flag that this fallback cannot verify. */
+	if (flags & ~(restrictive | atime_flags))
+		return false;
+
+	return (current_flags & required) == required;
+}
 
 #define BINFMT_MISC_HOME "proc/sys/fs/binfmt_misc"
 
@@ -168,6 +184,9 @@ extern int open_mountpoint(struct mount_info *pm);
 
 extern struct mount_info *collect_mntinfo(struct ns_id *ns, bool for_dump);
 extern int prepare_mnt_ns(void);
+extern int criu_mount_at(const char *src, const char *target, const char *fstype,
+			 unsigned long flags, const char *data);
+extern int criu_umount2_in_process(const char *target, int flags);
 
 extern int pivot_root(const char *new_root, const char *put_old);
 
