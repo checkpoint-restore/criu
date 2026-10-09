@@ -51,6 +51,7 @@ extern int kerndat_link_nsid(void);
 extern int net_get_nsid(int rtsk, int fd, int *nsid);
 extern struct ns_id *net_get_root_ns(void);
 extern void check_has_netns_ioc(int fd, bool *kdat_val, const char *name);
+extern int open_netns_fd(const struct ns_id *ns);
 extern int net_set_ext(struct ns_id *ns);
 extern struct ns_id *get_root_netns(void);
 extern int read_net_ns_img(void);

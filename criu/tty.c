@@ -290,7 +290,7 @@ struct tty_driver *get_tty_driver(dev_t rdev, dev_t dev)
 	char id[42];
 
 	snprintf(id, sizeof(id), "tty[%" PRIx64 ":%" PRIx64 "]", rdev, dev);
-	if (external_lookup_id(id) || inherit_fd_lookup_id(id) >= 0)
+	if (external_lookup_id(id) || (opts.mode == CR_RESTORE && inherit_fd_lookup_id(id, NULL)))
 		return &ext_driver;
 
 	major = major(rdev);
@@ -702,7 +702,7 @@ static int tty_restore_ctl_terminal(struct file_desc *d)
 
 	if (driver->type == TTY_TYPE__EXT_TTY) {
 		slave = -1;
-		if (!inherited_fd(&info->d, &slave) && slave < 0)
+		if (!inherited_fd(&info->d, &slave) || slave < 0)
 			return -1;
 		goto out;
 	}
@@ -1145,7 +1145,7 @@ static int open_ext_tty(struct tty_info *info)
 {
 	int fd = -1;
 
-	if (!inherited_fd(&info->d, &fd) && fd < 0)
+	if (!inherited_fd(&info->d, &fd) || fd < 0)
 		return -1;
 
 	if (restore_tty_params(fd, info)) {
