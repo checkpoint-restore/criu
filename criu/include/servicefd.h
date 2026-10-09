@@ -26,6 +26,7 @@ enum sfd_type {
 	CGROUP_YARD,
 	CGROUPD_SK,	  /* Socket for cgroupd to fix up thread's cgroup controller */
 	USERNSD_SK,	  /* Socket for usernsd */
+	USERNS_REAPER_SK, /* Private libcriu sibling restore socket */
 	NS_FD_OFF,	  /* Node's net namespace fd */
 	TRANSPORT_FD_OFF, /* to transfer file descriptors */
 	RPC_SK_OFF,

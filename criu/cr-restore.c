@@ -33,6 +33,8 @@
 #endif
 
 #include "clone-noasan.h"
+#include "common/scm.h"
+#include "cr-service-const.h"
 #include "cr_options.h"
 #include "servicefd.h"
 #include "image.h"
@@ -1023,6 +1025,7 @@ static int restore_one_task(int pid, CoreEntry *core)
 
 /* All arguments should be above stack, because it grows down */
 struct cr_clone_arg {
+	bool join_in_root;
 	struct pstree_item *item;
 	unsigned long clone_flags;
 
@@ -1066,6 +1069,9 @@ static void maybe_clone_parent(struct pstree_item *item, struct cr_clone_arg *ca
 
 static bool needs_prep_creds(struct pstree_item *item)
 {
+	if (!item->parent && userns_join_ns_requested())
+		return false;
+
 	/*
 	 * Before the 4.13 kernel, it was impossible to set
 	 * an exe_file if uid or gid isn't zero.
@@ -1094,11 +1100,169 @@ static int set_next_pid(void *arg)
 	return 0;
 }
 
+static bool groups_match(gid_t *groups, int n_groups);
+static bool inherited_groups;
+
+static int validate_inherited_groups(CoreEntry *core)
+{
+	CredsEntry *ce = core && core->thread_core ? core->thread_core->creds : NULL;
+	unsigned int overflow;
+	int n = getgroups(0, NULL);
+	size_t i;
+	FILE *file;
+
+	if (!n)
+		return 0;
+	if (n < 0 || !ce || !groups_match(ce->groups, ce->n_groups)) {
+		pr_err("Cannot reproduce supplementary groups in joined user namespace\n");
+		return -1;
+	}
+
+	/* Distinct unmapped kernel gids can have the same visible value.
+	 * Never accept that value as evidence of group identity.
+	 */
+	file = fopen("/proc/sys/kernel/overflowgid", "r");
+	if (!file)
+		return -1;
+	n = fscanf(file, "%u", &overflow);
+	fclose(file);
+	if (n != 1)
+		return -1;
+	for (i = 0; i < ce->n_groups; i++) {
+		if (ce->groups[i] == overflow) {
+			pr_err("Ambiguous inherited group %u in joined user namespace\n", overflow);
+			return -1;
+		}
+	}
+	inherited_groups = true;
+	return 0;
+}
+
+static int enter_root_userns(CoreEntry *core)
+{
+	if (root_ns_mask & CLONE_NEWNET) {
+		struct ns_id *ns = net_get_root_ns();
+
+		if (ns->ext_key && net_set_ext(ns))
+			return -1;
+	}
+	if (join_user_namespace())
+		return -1;
+	return validate_inherited_groups(core);
+}
+
+struct joined_userns_clone_arg {
+	struct cr_clone_arg *ca;
+	unsigned long flags;
+	sigset_t mask;
+	int reaper;
+	pid_t pid;
+	int err;
+};
+
+static int send_reaper_pidfd(int sk, char kind)
+{
+	int fd = syscall(__NR_pidfd_open, getpid(), 0);
+	int ret;
+
+	if (fd < 0)
+		return -1;
+	ret = send_fds(sk, NULL, 0, &fd, 1, &kind, sizeof(kind));
+	close(fd);
+	return ret;
+}
+
+static int clone_root_in_joined_userns(void *arg)
+{
+	struct joined_userns_clone_arg *uca = arg;
+
+	/* CLONE_PARENT makes the helper a child of the sibling restore
+	 * caller. Give that caller a stable handle before doing any setup.
+	 */
+	if (uca->reaper >= 0) {
+		if (send_reaper_pidfd(uca->reaper, CR_REAP_HELPER))
+			goto err;
+	}
+
+	if (enter_root_userns(uca->ca->core) || sigprocmask(SIG_SETMASK, &uca->mask, NULL))
+		goto err;
+
+	/* The first task in a fresh PID namespace always has PID 1. */
+	close_pid_proc();
+	uca->pid = clone_noasan(restore_task_with_children, uca->flags | CLONE_PARENT | SIGCHLD, uca->ca);
+	if (uca->pid > 0)
+		return 0;
+err:
+	uca->err = errno ?: EIO;
+	return 1;
+}
+
+static int fork_root_in_joined_userns(struct cr_clone_arg *ca, unsigned long flags)
+{
+	struct joined_userns_clone_arg *uca;
+	int status, err = 0, ret = -1;
+	sigset_t mask;
+	pid_t helper, waited;
+
+	/* Only the result is shared. Sharing the address space would break
+	 * the libc rseq registration inherited by the restored root.
+	 */
+	uca = mmap(NULL, sizeof(*uca), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (uca == MAP_FAILED)
+		return -1;
+	uca->ca = ca;
+	uca->flags = flags;
+	uca->reaper = -1;
+	if (flags & CLONE_PARENT) {
+		uca->reaper = get_service_fd(USERNS_REAPER_SK);
+		if (uca->reaper < 0 || !kdat.has_pidfd_open) {
+			pr_err("Sibling restore into a new PID namespace with --join-ns user requires a pidfd reaper\n");
+			err = EOPNOTSUPP;
+			goto out;
+		}
+	}
+
+	sigemptyset(&mask);
+	sigaddset(&mask, SIGCHLD);
+	if (sigprocmask(SIG_BLOCK, &mask, &uca->mask)) {
+		err = errno;
+		goto out;
+	}
+	helper = clone_noasan(clone_root_in_joined_userns, CLONE_VFORK | SIGCHLD | (flags & CLONE_PARENT), uca);
+	if (helper < 0) {
+		err = errno;
+	} else if (!(flags & CLONE_PARENT)) {
+		do {
+			waited = waitpid(helper, &status, 0);
+		} while (waited < 0 && errno == EINTR);
+		if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status))
+			err = uca->err ?: ECHILD;
+	}
+	if (sigprocmask(SIG_SETMASK, &uca->mask, NULL))
+		err = errno;
+	if (uca->pid <= 0)
+		err = err ?: (uca->err ?: ECHILD);
+	else if (err) {
+		kill(uca->pid, SIGKILL);
+		if (!(flags & CLONE_PARENT))
+			while (waitpid(uca->pid, NULL, 0) < 0 && errno == EINTR)
+				;
+	} else
+		ret = uca->pid;
+out:
+	munmap(uca, sizeof(*uca));
+	errno = err;
+	return ret;
+}
+
 static inline int fork_with_pid(struct pstree_item *item)
 {
 	struct cr_clone_arg ca;
 	struct ns_id *pid_ns = NULL;
+	unsigned long clone_flags;
 	bool external_pidns = false;
+	bool joined_userns_root;
+	int saved_pidns = -1;
 	int ret = -1;
 	pid_t pid = vpid(item);
 
@@ -1157,6 +1321,14 @@ static inline int fork_with_pid(struct pstree_item *item)
 
 	if (!current && pid_ns && pid_ns->ext_key)
 		external_pidns = true;
+
+	joined_userns_root = !item->parent && userns_join_ns_requested();
+	if (joined_userns_root && external_pidns) {
+		pr_err("Joining a user namespace with an external PID namespace is not supported\n");
+		if (ca.core)
+			core_entry__free_unpacked(ca.core, NULL);
+		return -1;
+	}
 
 	if (external_pidns) {
 		int fd;
@@ -1219,10 +1391,37 @@ static inline int fork_with_pid(struct pstree_item *item)
 		}
 	}
 
-	if (kdat.has_clone3_set_tid) {
-		ret = clone3_with_pid_noasan(restore_task_with_children, &ca,
-					     (ca.clone_flags & ~(CLONE_NEWNET | CLONE_NEWCGROUP | CLONE_NEWTIME)),
-					     SIGCHLD, pid);
+	clone_flags = ca.clone_flags & ~(CLONE_NEWNET | CLONE_NEWCGROUP | CLONE_NEWTIME);
+	if (joined_userns_root && (clone_flags & CLONE_NEWPID) && (clone_flags & CLONE_PARENT))
+		saved_pidns = prepare_join_pidns();
+
+	ca.join_in_root = joined_userns_root && (!(clone_flags & CLONE_NEWPID) || saved_pidns >= 0);
+	if (ca.join_in_root)
+		clone_flags &= ~(CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWPID);
+	if (saved_pidns >= 0) {
+		int err;
+
+		/* The coordinator is still in its original user and PID namespaces.
+		 * Only its next child is born in the helper's new PID namespace.
+		 */
+		pr_debug("Cloning sibling into prepared PID namespace\n");
+		close_pid_proc();
+		ret = clone_noasan(restore_task_with_children, clone_flags | SIGCHLD, &ca);
+		err = errno;
+		if (setns(saved_pidns, CLONE_NEWPID)) {
+			err = errno;
+			pr_perror("Cannot restore PID namespace for children");
+			if (ret > 0)
+				kill(ret, SIGKILL);
+			ret = -1;
+		}
+		close(saved_pidns);
+		close_join_userns_fd();
+		errno = err;
+	} else if (joined_userns_root && (clone_flags & CLONE_NEWPID)) {
+		ret = fork_root_in_joined_userns(&ca, clone_flags);
+	} else if (kdat.has_clone3_set_tid) {
+		ret = clone3_with_pid_noasan(restore_task_with_children, &ca, clone_flags, SIGCHLD, pid);
 	} else {
 		/*
 		 * Some kernel modules, such as network packet generator
@@ -1237,8 +1436,7 @@ static inline int fork_with_pid(struct pstree_item *item)
 		 * move_in_cgroup(), so drop this flag here as well.
 		 */
 		close_pid_proc();
-		ret = clone_noasan(restore_task_with_children,
-				   (ca.clone_flags & ~(CLONE_NEWNET | CLONE_NEWCGROUP | CLONE_NEWTIME)) | SIGCHLD, &ca);
+		ret = clone_noasan(restore_task_with_children, clone_flags | SIGCHLD, &ca);
 	}
 
 	if (ret < 0) {
@@ -1461,13 +1659,34 @@ static int __legacy_mount_proc(void)
 	return fd;
 }
 
+/* A PID-only image must keep its mount namespace. The supplied user
+ * namespace may not own it, so create the detached proc mount in a
+ * disposable mount namespace and return the fd via CLONE_FILES.
+ */
+static int mount_joined_proc(void *arg)
+{
+	int *fd = arg;
+
+	if (unshare(CLONE_NEWNS)) {
+		pr_perror("Cannot prepare private mount namespace for proc");
+		return 1;
+	}
+	*fd = kdat.has_fsopen ? mount_detached_fs("proc") : __legacy_mount_proc();
+	return *fd < 0;
+}
+
 static int mount_proc(void)
 {
 	int fd, ret;
 
-	if (root_ns_mask == 0)
+	if (userns_join_ns_requested() && (root_ns_mask & CLONE_NEWPID) && !(root_ns_mask & CLONE_NEWNS)) {
+		fd = -1;
+		if (call_in_child_process(mount_joined_proc, &fd))
+			return -1;
+		ret = fd;
+	} else if (!root_ns_mask || (userns_join_ns_requested() && !(root_ns_mask & CLONE_NEWPID))) {
 		fd = ret = open("/proc", O_DIRECTORY);
-	else {
+	} else {
 		if (kdat.has_fsopen)
 			fd = ret = mount_detached_fs("proc");
 		else
@@ -1564,10 +1783,19 @@ static int __restore_task_with_children(void *_arg)
 		 * The root task has to be in its namespaces before executing
 		 * ACT_SETUP_NS scripts, so the root netns has to be created here
 		 */
+		if (ca->join_in_root) {
+			unsigned long flags = ca->clone_flags & (CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC);
+
+			/* Allocate the requested PID with the coordinator's credentials. */
+			if (enter_root_userns(ca->core) || (flags && unshare(flags))) {
+				pr_perror("Cannot prepare root namespaces");
+				goto err;
+			}
+		}
 		if (root_ns_mask & CLONE_NEWNET) {
 			struct ns_id *ns = net_get_root_ns();
 			if (ns->ext_key)
-				ret = net_set_ext(ns);
+				ret = userns_join_ns_requested() ? 0 : net_set_ext(ns);
 			else
 				ret = unshare(CLONE_NEWNET);
 			if (ret) {
@@ -1685,7 +1913,7 @@ static int __restore_task_with_children(void *_arg)
 	restore_pgid();
 
 	if (current->parent == NULL) {
-		if (root_ns_mask & CLONE_NEWUSER)
+		if ((root_ns_mask & CLONE_NEWUSER) && !userns_join_ns_requested())
 			/* Do this after user ns and mnt ns have been set up */
 			if (restore_userns_binfmt_misc(current))
 				goto err;
@@ -1737,6 +1965,21 @@ static int restore_task_with_children(void *_arg)
 	struct cr_clone_arg *arg = _arg;
 	struct pstree_item *item = arg->item;
 	CoreEntry *core = arg->core;
+
+	/* Report the root before any setup can fail, including the CET
+	 * trampoline. A failure in the coordinator can bypass the root's
+	 * normal error path entirely.
+	 */
+	if (item == root_item && opts.restore_sibling && userns_join_ns_requested() && kdat.has_pidfd_open) {
+		int sk = get_service_fd(USERNS_REAPER_SK);
+
+		if (sk >= 0) {
+			if (send_reaper_pidfd(sk, CR_REAP_ROOT))
+				pr_perror("Cannot report restored root to parent");
+		}
+	}
+	if (item == root_item)
+		close_service_fd(USERNS_REAPER_SK);
 
 	return arch_shstk_trampoline(item, core, __restore_task_with_children,
 				     arg);
@@ -2142,7 +2385,10 @@ static int restore_root_task(struct pstree_item *init)
 		act.sa_flags &= ~SA_NOCLDSTOP;
 		sigaction(SIGCHLD, &act, NULL);
 
-		if (ptrace(PTRACE_SEIZE, init->pid->real, 0, 0)) {
+		/* A joined sibling has no parent-death relationship with
+		 * the coordinator. Kill it on tracer death until detach.
+		 */
+		if (ptrace(PTRACE_SEIZE, init->pid->real, 0, userns_join_ns_requested() ? PTRACE_O_EXITKILL : 0)) {
 			pr_perror("Can't attach to init");
 			goto out_kill;
 		}
@@ -2155,7 +2401,7 @@ static int restore_root_task(struct pstree_item *init)
 	 * uid_map and gid_map must be filled from a parent user namespace.
 	 * prepare_userns_creds() must be called after filling mappings.
 	 */
-	if ((root_ns_mask & CLONE_NEWUSER) && prepare_userns(init))
+	if ((root_ns_mask & CLONE_NEWUSER) && !userns_join_ns_requested() && prepare_userns(init))
 		goto out_kill;
 
 	pr_info("Wait until namespaces are created\n");
@@ -3149,7 +3395,11 @@ static struct thread_creds_args *rst_prep_creds_args(CredsEntry *ce, unsigned lo
 	copy_caps(args->cap_bnd, ce->cap_bnd, ce->n_cap_bnd);
 	copy_caps(args->cap_amb, ce->cap_amb, ce->n_cap_amb);
 
-	if (ce->n_groups && !groups_match(ce->groups, ce->n_groups)) {
+	if (inherited_groups && !groups_match(ce->groups, ce->n_groups)) {
+		pr_err("Thread credentials differ from inherited supplementary groups\n");
+		return ERR_PTR(-EPERM);
+	}
+	if (!inherited_groups && ce->n_groups && !groups_match(ce->groups, ce->n_groups)) {
 		unsigned int *groups;
 
 		args->mem_groups_pos = rst_mem_align_cpos(RM_PRIVATE);

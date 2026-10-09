@@ -60,26 +60,23 @@ int check_namespace_opts(void)
 	return 0;
 }
 
-static int check_int_str(char *str)
+static int parse_int_str(char *str, unsigned int *value)
 {
 	char *endptr;
 	long val;
 
-	if (str == NULL)
-		return 0;
+	if (!str || !*str)
+		return -1;
 
-	if (*str == '\0') {
-		str = NULL;
-		return 0;
-	}
-
-	errno = EINVAL;
+	errno = 0;
 	val = strtol(str, &endptr, 10);
 	if ((errno == ERANGE) || (endptr == str) || (*endptr != '\0') || (val < 0) || (val > 65535)) {
-		str = NULL;
+		errno = EINVAL;
 		return -1;
 	}
 
+	if (value)
+		*value = val;
 	errno = 0;
 	return 0;
 }
@@ -88,7 +85,7 @@ static int check_ns_file(char *ns_file)
 {
 	int pid, ret, proc_dir;
 
-	if (!check_int_str(ns_file)) {
+	if (!parse_int_str(ns_file, NULL)) {
 		pid = atoi(ns_file);
 		if (pid <= 0) {
 			pr_err("Invalid join_ns pid %s\n", ns_file);
@@ -112,28 +109,33 @@ static int check_ns_file(char *ns_file)
 
 static int set_user_extra_opts(struct join_ns *jn, char *extra_opts)
 {
-	char *uid, *gid, *aux;
+	char *aux;
+	int ret;
+	unsigned int id;
 
-	if (extra_opts == NULL) {
-		jn->extra_opts.user_extra.uid = NULL;
-		jn->extra_opts.user_extra.gid = NULL;
+	jn->extra_opts.user_extra.has_uid = false;
+	jn->extra_opts.user_extra.has_gid = false;
+
+	if (extra_opts == NULL)
 		return 0;
-	}
 
-	uid = extra_opts;
 	aux = strchr(extra_opts, ',');
-	if (aux == NULL) {
-		gid = NULL;
-	} else {
+	if (aux)
 		*aux = '\0';
-		gid = aux + 1;
-	}
-
-	if (check_int_str(uid) || check_int_str(gid))
+	ret = parse_int_str(extra_opts, &id);
+	if (aux)
+		*aux = ',';
+	if (ret)
 		return -1;
+	jn->extra_opts.user_extra.uid = id;
+	jn->extra_opts.user_extra.has_uid = true;
 
-	jn->extra_opts.user_extra.uid = uid;
-	jn->extra_opts.user_extra.gid = gid;
+	if (aux) {
+		if (parse_int_str(aux + 1, &id))
+			return -1;
+		jn->extra_opts.user_extra.gid = id;
+		jn->extra_opts.user_extra.has_gid = true;
+	}
 
 	return 0;
 }
@@ -148,6 +150,7 @@ int join_ns_add(const char *type, char *ns_file, char *extra_opts)
 	jn = xmalloc(sizeof(*jn));
 	if (!jn)
 		return -1;
+	jn->ns_fd = -1;
 
 	jn->ns_file = xstrdup(ns_file);
 	if (!jn->ns_file) {
@@ -171,6 +174,10 @@ int join_ns_add(const char *type, char *ns_file, char *extra_opts)
 		pr_err("join-ns pid namespace not supported\n");
 		goto err;
 	} else if (!strncmp(type, "user", 5)) {
+		if (join_ns_flags & CLONE_NEWUSER) {
+			pr_err("Duplicate user namespace join\n");
+			goto err;
+		}
 		jn->nd = &user_ns_desc;
 		if (set_user_extra_opts(jn, extra_opts)) {
 			pr_err("invalid user namespace extra_opts %s\n", extra_opts);
@@ -1382,7 +1389,8 @@ static int usernsd(int sk)
 			fd = -1;
 		}
 
-		unsc_msg_init(&um, &call, &ret, NULL, 0, fd, NULL);
+		/* SO_PASSCRED supplies credentials in the receiver's PID namespace. */
+		unsc_msg_init_nocreds(&um, &call, &ret, NULL, 0, fd);
 		if (sendmsg(sk, &um.h, 0) <= 0) {
 			pr_perror("uns: send resp error");
 			return -1;
@@ -1539,7 +1547,7 @@ static int start_usernsd(void)
 {
 	int sk;
 
-	if (!(root_ns_mask & CLONE_NEWUSER))
+	if (!(root_ns_mask & CLONE_NEWUSER) && !userns_join_ns_requested())
 		return 0;
 
 	sk = start_unix_cred_daemon(&usernsd_pid, usernsd, true);
@@ -1798,68 +1806,163 @@ static int switch_join_ns(struct join_ns *jn)
 	return 0;
 }
 
+struct pidns_setup {
+	struct join_ns *user;
+	int fd;
+};
+
+/* call_in_child_process shares the file table but not the namespaces. */
+static int create_join_pidns(void *arg)
+{
+	struct pidns_setup *setup = arg;
+
+	if (switch_join_ns(setup->user) || unshare(CLONE_NEWPID))
+		return 1;
+	setup->fd = open("/proc/self/ns/pid_for_children", O_RDONLY | O_CLOEXEC);
+	return 0;
+}
+
+/*
+ * The caller must be able to switch back after cloning init. A rootless
+ * caller may own the target userns but not the original PID namespace.
+ * Older kernels also hide pid_for_children until init exists.
+ */
+int prepare_join_pidns(void)
+{
+	struct pidns_setup setup = { .fd = -1 };
+	struct join_ns *jn;
+	int saved;
+
+	saved = open("/proc/self/ns/pid_for_children", O_RDONLY | O_CLOEXEC);
+	if (saved < 0)
+		return -1;
+	if (setns(saved, CLONE_NEWPID))
+		goto err;
+
+	list_for_each_entry(jn, &opts.join_ns, list) {
+		if (jn->nd != &user_ns_desc)
+			continue;
+		if (get_join_ns_fd(jn))
+			goto err;
+		setup.user = jn;
+		if (call_in_child_process(create_join_pidns, &setup) || setup.fd < 0 ||
+		    setns(setup.fd, CLONE_NEWPID)) {
+			close_safe(&setup.fd);
+			close_safe(&jn->ns_fd);
+			goto err;
+		}
+		close(setup.fd);
+		return saved;
+	}
+err:
+	close(saved);
+	return -1;
+}
+
+void close_join_userns_fd(void)
+{
+	struct join_ns *jn;
+
+	list_for_each_entry(jn, &opts.join_ns, list)
+		if (jn->nd == &user_ns_desc)
+			close_safe(&jn->ns_fd);
+}
+
 static int switch_user_join_ns(struct join_ns *jn)
 {
-	uid_t uid;
-	gid_t gid;
+	struct __user_cap_data_struct before[_LINUX_CAPABILITY_U32S_3], after[_LINUX_CAPABILITY_U32S_3];
+	struct __user_cap_header_struct hdr = { .version = _LINUX_CAPABILITY_VERSION_3 };
+	uid_t ruid, euid, suid, uid = jn->extra_opts.user_extra.has_uid ? jn->extra_opts.user_extra.uid : 0;
+	gid_t gid = jn->extra_opts.user_extra.has_gid ? jn->extra_opts.user_extra.gid : 0;
+	bool reset_keepcaps = false;
+	int i, keep, ret = -1;
 
-	if (jn == NULL)
+	if (getresuid(&ruid, &euid, &suid) || capget(&hdr, before))
+		return -1;
+
+	if (uid && (!ruid || !euid || !suid)) {
+		keep = prctl(PR_GET_KEEPCAPS);
+		if (keep < 0 || (!keep && prctl(PR_SET_KEEPCAPS, 1)))
+			return -1;
+		reset_keepcaps = !keep;
+	}
+
+	if (setgid(gid) || setuid(uid)) {
+		pr_perror("Cannot set credentials in joined user namespace");
+		goto out;
+	}
+	if (capget(&hdr, after))
+		goto out;
+	for (i = 0; i < _LINUX_CAPABILITY_U32S_3; i++)
+		after[i].effective = before[i].effective & after[i].permitted;
+	if (capset(&hdr, after) || set_opts_cap_eff())
+		goto out;
+	ret = prctl(PR_SET_DUMPABLE, 1, 0);
+out:
+	if (reset_keepcaps && prctl(PR_SET_KEEPCAPS, 0))
+		return -1;
+	return ret;
+}
+
+/* Open all paths and enter caller-owned namespaces before losing authority
+ * over them. The helper's private copy of this state passes to the root.
+ */
+static bool joined_userns;
+
+int join_user_namespace(void)
+{
+	struct join_ns *jn, *user = NULL;
+
+	list_for_each_entry(jn, &opts.join_ns, list) {
+		if (jn->ns_fd < 0 && get_join_ns_fd(jn))
+			return -1;
+		if (jn->nd == &user_ns_desc)
+			user = jn;
+	}
+	list_for_each_entry(jn, &opts.join_ns, list) {
+		if (jn == user)
+			continue;
+		if (switch_join_ns(jn))
+			return -1;
+		close_safe(&jn->ns_fd);
+	}
+	if (!user)
 		return 0;
 
-	if (switch_join_ns(jn))
-		return -1;
-
-	if (jn->extra_opts.user_extra.uid == NULL)
-		uid = getuid();
-	else
-		uid = atoi(jn->extra_opts.user_extra.uid);
-
-	if (jn->extra_opts.user_extra.gid == NULL)
-		gid = getgid();
-	else
-		gid = atoi(jn->extra_opts.user_extra.gid);
-
-	/* FIXME:
-	 * if err occurs in setuid/setgid, should we just alert or
-	 * return an error
+	/* A target with setgroups disabled requires clearing groups here.
+	 * Otherwise retry inside the target if the caller lacks CAP_SETGID.
 	 */
-	if (setuid(uid)) {
-		pr_perror("setuid failed while joining userns");
+	if (setgroups(0, NULL) && errno != EPERM)
+		return -1;
+	if (switch_join_ns(user) || prctl(PR_SET_DUMPABLE, 1, 0))
+		return -1;
+	close_safe(&user->ns_fd);
+	/* With setgroups permanently disabled, the restore code must
+	 * validate the inherited list against every thread's image.
+	 */
+	if (getgroups(0, NULL) != 0 && setgroups(0, NULL) && errno != EPERM) {
+		pr_perror("Cannot clear inherited supplementary groups");
 		return -1;
 	}
-	if (setgid(gid)) {
-		pr_perror("setgid failed while joining userns");
-		return -1;
-	}
-
+	joined_userns = true;
 	return 0;
 }
 
 int join_namespaces(void)
 {
-	struct join_ns *jn, *user_jn = NULL;
-	int ret = -1;
+	struct join_ns *jn;
 
+	if (!joined_userns && join_user_namespace())
+		return -1;
 	list_for_each_entry(jn, &opts.join_ns, list)
-		if (get_join_ns_fd(jn))
-			goto err_out;
+		if (jn->nd == &user_ns_desc)
+			return switch_user_join_ns(jn);
+	return 0;
+}
 
-	list_for_each_entry(jn, &opts.join_ns, list)
-		if (jn->nd == &user_ns_desc) {
-			user_jn = jn;
-		} else {
-			if (switch_join_ns(jn))
-				goto err_out;
-		}
-
-	if (switch_user_join_ns(user_jn))
-		goto err_out;
-
-	ret = 0;
-err_out:
-	list_for_each_entry(jn, &opts.join_ns, list)
-		close_safe(&jn->ns_fd);
-	return ret;
+int userns_join_ns_requested(void)
+{
+	return !!(join_ns_flags & CLONE_NEWUSER);
 }
 
 int prepare_namespace(struct pstree_item *item, unsigned long clone_flags)

@@ -50,6 +50,7 @@ const char *sfd_type_name(enum sfd_type type)
 		[CR_PROC_FD_OFF] = __stringify_1(CR_PROC_FD_OFF),
 		[ROOT_FD_OFF] = __stringify_1(ROOT_FD_OFF),
 		[CGROUP_YARD] = __stringify_1(CGROUP_YARD),
+		[USERNS_REAPER_SK] = __stringify_1(USERNS_REAPER_SK),
 		[USERNSD_SK] = __stringify_1(USERNSD_SK),
 		[NS_FD_OFF] = __stringify_1(NS_FD_OFF),
 		[TRANSPORT_FD_OFF] = __stringify_1(TRANSPORT_FD_OFF),
