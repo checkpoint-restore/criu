@@ -6,6 +6,7 @@ RUN /tmp/apk-packages.sh && apk add --no-cache \
         libnl3-static libselinux-static linux-headers lz4-static nftables-static \
         pcre2-static util-linux-static
 
+ARG PLUGINS=
 COPY . /criu
 WORKDIR /criu
 # Alpine's libnftables.pc omits the private dependencies of libnftables.a.

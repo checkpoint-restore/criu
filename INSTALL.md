@@ -31,7 +31,17 @@ the host's loader and glibc must provide the `GLIBC_*` versions listed by
 `build/static/musl/criu`. It needs a matching CPU architecture and kernel
 support for the workload.
 
-Both builds reject external plugin directories and images that require a plugin.
+Both builds accept `PLUGINS`, a list of plugin directories under
+`plugins/`. They register only the plugins built into the executable and
+reject `--libdir` and `CRIU_LIBS_DIR`. Restore requires every plugin named
+in the image inventory to be available.
+
+`criu --version` reports the built-in plugins, which are initialized for
+every dump and restore and accept `--plugin-option` as usual. Images record
+the plugins they require by name, so a binary with a plugin built in
+restores images dumped with the same plugin loaded as a `.so`, and vice
+versa. Only plugins with a `builtin.o` target in their Makefile can be built
+in.
 
 For `LIBC=musl` on a glibc host, Docker or Podman builds CRIU in Alpine.
 The container installs the build dependencies and their static archives.

@@ -2,7 +2,7 @@
 #
 # Verify the link mode and optional features of the packaged CRIU executable.
 #
-# Usage: check-binary.sh [--fully-static] BINARY
+# Usage: check-binary.sh [--fully-static] BINARY [PLUGIN...]
 
 set -eu
 export LC_ALL=C
@@ -12,12 +12,13 @@ if [ "${1:-}" = --fully-static ]; then
 	shared_glibc=false
 	shift
 fi
-if [ "$#" -ne 1 ]; then
-	echo "Usage: $0 [--fully-static] BINARY" >&2
+if [ "$#" -lt 1 ]; then
+	echo "Usage: $0 [--fully-static] BINARY [PLUGIN...]" >&2
 	exit 1
 fi
 
 binary=$1
+shift
 
 fail()
 {
@@ -57,5 +58,9 @@ fi
 linked LZ4_compress_fast || fail "was built without LZ4 compression support"
 linked nft_run_cmd_from_buffer || fail "was built without nftables support"
 linked is_selinux_enabled || fail "was built without SELinux support"
+
+for plugin; do
+	linked "${plugin}_plugin_desc" || fail "was built without the $plugin plugin"
+done
 
 echo "$binary: OK"

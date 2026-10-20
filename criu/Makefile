@@ -72,6 +72,18 @@ PROGRAM-BUILTINS	+= $(ARCH-LIB)
 PROGRAM-BUILTINS	+= soccr/libsoccr.a
 PROGRAM-BUILTINS	+= $(COMPEL_LIBS)
 
+# Plugins built into the executable by `make static`.
+ifneq ($(strip $(PLUGINS)),)
+ifneq ($(STATIC),1)
+$(error PLUGINS requires `make static`)
+endif
+endif
+PROGRAM-BUILTINS	+= $(foreach p,$(PLUGINS),plugins/$(p)/builtin.o)
+
+# Plugins include CRIU headers, some of which are generated.
+plugins/%/builtin.o: $(obj)/built-in.o .FORCE
+	$(Q) $(MAKE) -C plugins/$* builtin.o
+
 $(obj)/built-in.o: pie
 	$(Q) $(MAKE) $(call build-as,Makefile.crtools,criu) all
 

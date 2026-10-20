@@ -11,6 +11,7 @@ else ifneq ($(LIBC),glibc)
 $(error unsupported LIBC '$(LIBC)' (use glibc or musl))
 endif
 MAKEOVERRIDES :=
+export PLUGINS
 .PHONY: static
 static:
 ifneq ($(findstring n,$(firstword -$(MAKEFLAGS))),)

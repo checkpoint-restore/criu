@@ -17,12 +17,13 @@ RUN apt-get source libmnl nftables && \
         . ./src/libnftables.la && \
         echo "Libs.private: $dependency_libs" >> "$(pkg-config --variable=pcfiledir libnftables)/libnftables.pc")
 
+ARG PLUGINS=
 COPY . /criu
 WORKDIR /criu
-RUN make mrproper && \
+RUN make mrproper PLUGINS= && \
     make -j"$(nproc)" criu STATIC=1 LIBC=glibc NO_GNUTLS=1 CONFIG_AMDGPU=n \
-        PKG_CONFIG="pkg-config --static" && \
-    scripts/build/static/check-binary.sh criu/criu
+        PKG_CONFIG="pkg-config --static" PLUGINS="$PLUGINS" && \
+    scripts/build/static/check-binary.sh criu/criu $PLUGINS
 
 FROM scratch AS export
 COPY --from=build /criu/criu/criu /criu
