@@ -333,6 +333,45 @@ jobs:
     - name: Run Podman Test
       run: sudo make -C scripts/ci podman-test
 
+  static-test:
+    name: Static build (${{ matrix.libc }})
+    needs: [alpine-test]
+    strategy:
+      fail-fast: false
+      matrix:
+        libc: [glibc, musl]
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+    - name: Check the static build tools
+      run: scripts/build/static/test-tools.sh
+    - name: Build and test built-in plugins
+      env:
+        TEST_LIBC: ${{ matrix.libc }}
+      run: |
+        if [ "$TEST_LIBC" = musl ]; then
+          export LIBC="$TEST_LIBC"
+          criu=build/static/musl/criu
+        else
+          unset LIBC
+          criu=build/static/criu
+        fi
+        build_and_test() {
+          make static PLUGINS="$*"
+          sudo test/others/static/run.sh "$criu" "$@"
+        }
+        build_and_test
+        build_and_test cuda
+        if [ "$TEST_LIBC" = glibc ]; then
+          sudo test/cuda-checkpoint/backend-selection.sh "$criu"
+        fi
+        build_and_test amdgpu
+        # Repeated names register each plugin once, in sorted order.
+        build_and_test cuda amdgpu cuda
+    - name: Print dmesg
+      if: always()
+      run: sudo dmesg
+
   stream-test:
     needs: [alpine-test]
     runs-on: ubuntu-22.04
