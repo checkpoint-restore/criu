@@ -1,0 +1,16 @@
+FROM docker.io/library/alpine:latest AS build
+
+COPY contrib/dependencies/apk-packages.sh /tmp/apk-packages.sh
+RUN /tmp/apk-packages.sh && apk add --no-cache \
+        gmp-static jansson-static libmnl-static libnet-static libnftnl-dev \
+        libnl3-static libselinux-static linux-headers lz4-static nftables-static \
+        pcre2-static util-linux-static
+
+COPY . /criu
+WORKDIR /criu
+# Alpine's libnftables.pc omits the private dependencies of libnftables.a.
+RUN make -j"$(nproc)" static LIBC=musl CC=gcc \
+        LIB_NFTABLES="$(pkg-config --static --libs libnftables libnftnl libmnl gmp jansson)"
+
+FROM scratch AS export
+COPY --from=build /criu/build/static/musl/criu /criu

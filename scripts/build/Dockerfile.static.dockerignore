@@ -1,0 +1,12 @@
+# Limit the context for the static build. Other CRIU
+# container builds use Git metadata and tracked .so plugin symlinks.
+
+.git
+.github
+.circleci
+build/
+out/
+**/*.o
+**/*.a
+**/*.so
+**/*.d

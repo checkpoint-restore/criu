@@ -18,6 +18,32 @@ to the make command:
    needed, `make` can be called like this:
    `make NETWORK_LOCK_DEFAULT=NETWORK_LOCK_NFTABLES`
 
+### Static builds
+
+`make static` defaults to `LIBC=glibc` and produces `build/static/criu`.
+Docker or Podman builds it in Debian with CRIU's dependencies linked from
+static archives. At runtime it uses the host's glibc and ELF loader, which
+lets CRIU open host libraries with `dlopen()`. On another distribution,
+the host's loader and glibc must provide the `GLIBC_*` versions listed by
+`readelf --version-info build/static/criu`.
+
+`make static LIBC=musl` produces a fully static executable at
+`build/static/musl/criu`. It needs a matching CPU architecture and kernel
+support for the workload.
+
+Both builds reject external plugin directories and images that require a plugin.
+
+For `LIBC=musl` on a glibc host, Docker or Podman builds CRIU in Alpine.
+The container installs the build dependencies and their static archives.
+Both container builds try Docker first. Set `CONTAINER_RUNTIME=podman` to
+select Podman explicitly.
+
+For `LIBC=musl` on a musl host, the build uses the local toolchain. Install the CRIU
+build dependencies and their static archives, Bash and GNU tar.
+
+The build checks the executable for LZ4, nftables and SELinux support.
+The regular build continues to produce `criu/criu` in the same checkout.
+
 ## Installing CRIU from source code
 
 Once CRIU is built one can easily setup the complete CRIU package

@@ -83,9 +83,16 @@ $(obj)/Makefile.packages: ;
 $(obj)/%: pie
 	$(Q) $(MAKE) $(call build-as,Makefile.crtools,criu) $@
 
+CRIU_LIBS := $(LIBS)
+ifeq ($(STATIC):$(LIBC),1:glibc)
+# Keep glibc shared so libraries opened with dlopen() use the same libc as CRIU.
+glibc-libs := -lc -ldl -lm -lpthread -lrt
+CRIU_LIBS := -Wl,-Bstatic $(filter-out $(glibc-libs),$(LIBS)) -Wl,-Bdynamic $(filter $(glibc-libs),$(LIBS))
+endif
+
 $(obj)/criu: $(PROGRAM-BUILTINS)
 	$(call msg-link, $@)
-	$(Q) $(CC) $(CFLAGS) $^ $(LDFLAGS) $(LIBS) $(WRAPFLAGS) $(GMONLDOPT) $(if $(filter 1,$(STATIC)),,-rdynamic) -o $@
+	$(Q) $(CC) $(CFLAGS) $^ $(LDFLAGS) $(CRIU_LIBS) $(WRAPFLAGS) $(GMONLDOPT) $(if $(filter 1,$(STATIC)),,-rdynamic) -o $@
 
 UNIT-BUILTINS		+= $(obj)/util.o
 UNIT-BUILTINS		+= $(obj)/extmem.o

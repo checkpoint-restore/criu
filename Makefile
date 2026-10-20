@@ -1,3 +1,6 @@
+ifneq ($(filter static,$(MAKECMDGOALS)),)
+include scripts/build/static/Makefile
+else
 __nmk_dir=$(CURDIR)/scripts/nmk/scripts/
 export __nmk_dir
 
@@ -445,6 +448,7 @@ help:
 	@echo '      indent          - Indent C code'
 	@echo '      amdgpu_plugin   - Make AMD GPU plugin'
 	@echo '      cuda_plugin     - Make NVIDIA CUDA plugin'
+	@echo '      static          - Build CRIU with LIBC=glibc (default) or LIBC=musl (see INSTALL.md)'
 .PHONY: help
 
 ruff:
@@ -533,3 +537,4 @@ include Makefile.install
 #
 # Optional local include.
 -include Makefile.local
+endif
