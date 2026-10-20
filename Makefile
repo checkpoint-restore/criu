@@ -130,7 +130,7 @@ CFLAGS-GCOV		:= --coverage -fno-exceptions -fno-inline -fprofile-update=atomic
 export CFLAGS-GCOV
 
 ifeq ($(ARCH),mips)
-WARNINGS		:= -rdynamic
+WARNINGS		:= $(if $(filter 1,$(STATIC)),,-rdynamic)
 endif
 
 ifeq ($(ARCH),loongarch64)
