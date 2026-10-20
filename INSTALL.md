@@ -54,6 +54,23 @@ build dependencies and their static archives, Bash and GNU tar.
 The build checks the executable for LZ4, nftables and SELinux support.
 The regular build continues to produce `criu/criu` in the same checkout.
 
+Build the CUDA plugin with shared glibc to use both backends in one CRIU
+executable.
+
+```
+make static PLUGINS=cuda
+```
+
+`build/static/criu` can load the NVIDIA driver's `libcuda.so.1`
+on the target host. The plugin selects the Driver API when supported and
+falls back to the installed `cuda-checkpoint` utility on older drivers.
+Pass `--plugin-option=cuda_plugin.backend=driver-api` to require the Driver
+API. GPU device mapping also uses the host driver library.
+
+Use `make static LIBC=musl PLUGINS=cuda` for a fully static binary. It
+uses the `cuda-checkpoint` utility and cannot load `libcuda.so.1` for the
+Driver API or `cuda_plugin.device-map`.
+
 ## Installing CRIU from source code
 
 Once CRIU is built one can easily setup the complete CRIU package
