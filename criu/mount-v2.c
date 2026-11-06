@@ -339,7 +339,6 @@ LIST_HEAD(deleted_mounts);
 static int do_bind_mount_v2(struct mount_info *mi)
 {
 	char *root = NULL, *cut_root, rpath[PATH_MAX];
-	unsigned long mflags;
 	int exit_code = -1;
 	char *mnt_path = NULL;
 	int level = 0;
@@ -414,12 +413,8 @@ do_bind:
 		goto err;
 	}
 
-	mflags = mi->flags & (~MS_PROPAGATE);
-	if (!mi->bind || mflags != (mi->bind->flags & (~MS_PROPAGATE)))
-		if (mount(NULL, mi->plain_mountpoint, NULL, MS_BIND | MS_REMOUNT | mflags, NULL)) {
-			pr_perror("Can't bind remount 0x%lx at %s", mflags, mi->plain_mountpoint);
-			goto err;
-		}
+	if (remount_bind_mount(mi, mi->plain_mountpoint))
+		goto err;
 
 	if (mi->deleted) {
 		/*
@@ -478,10 +473,8 @@ static int do_mount_root_v2(struct mount_info *mi)
 		return -1;
 	}
 
-	if (mflags && mount(NULL, mi->plain_mountpoint, NULL, MS_REMOUNT | MS_BIND | mflags, NULL)) {
-		pr_perror("Unable to apply root mount options");
+	if (mflags && remount_mnt_flags(mi, mi->plain_mountpoint, mflags))
 		return -1;
-	}
 
 	mi->mounted = true;
 
