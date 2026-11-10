@@ -470,7 +470,7 @@ static struct file_desc *pty_alloc_reg(struct tty_info *info, bool add)
 	r->rfe->id = tfe->id;
 	r->rfe->flags = tfe->flags;
 	r->rfe->fown = tfe->fown;
-	r->path = &r->rfe->name[1];
+	rfi_set_path(r, &r->rfe->name[1]);
 
 	return &r->d;
 }
@@ -513,7 +513,7 @@ static struct reg_file_info *pty_alloc_fake_reg(struct tty_info *info, int subty
 			xfree(new);
 			return NULL;
 		}
-		new->path = &new->rfe->name[1];
+		rfi_set_path(new, &new->rfe->name[1]);
 	} else {
 		char *pos = strrchr(orig->rfe->name, '/');
 		size_t len = strlen(orig->rfe->name) + 1;
@@ -534,7 +534,7 @@ static struct reg_file_info *pty_alloc_fake_reg(struct tty_info *info, int subty
 		}
 
 		new->rfe->name = inverted_path;
-		new->path = &inverted_path[1];
+		rfi_set_path(new, &inverted_path[1]);
 	}
 
 	return new;
