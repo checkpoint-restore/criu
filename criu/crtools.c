@@ -391,6 +391,7 @@ usage:
 	       "  -s|--leave-stopped    leave tasks in stopped state after checkpoint\n"
 	       "  -R|--leave-running    leave tasks in running state after checkpoint\n"
 	       "  -D|--images-dir DIR   directory for image files\n"
+	       "     --close FD         close file descriptor FD before performing any actions\n"
 	       "     --pidfile FILE     write root task, service or page-server pid to FILE\n"
 	       "  -W|--work-dir DIR     directory to cd and write logs/pidfiles/stats to\n"
 	       "                        (if not specified, value of --images-dir is used)\n"
