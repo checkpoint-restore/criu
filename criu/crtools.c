@@ -541,7 +541,7 @@ usage:
 	       "                        pages images of previous dump\n"
 	       "                        when used on restore, as soon as page is restored, it\n"
 	       "                        will be punched from the image\n"
-	       "  --pre-dump-mode       splice - parasite based pre-dumping (default)\n"
+	       "  --pre-dump-mode MODE  splice - parasite based pre-dumping (default)\n"
 	       "                        read   - process_vm_readv syscall based pre-dumping\n"
 #ifdef CONFIG_LZ4
 	       "  -c|--compress         enable LZ4 memory page compression\n"
