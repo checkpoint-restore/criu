@@ -24,6 +24,8 @@ message ip_opts_entry {
 	optional uint32			ttl		= 7;
 	optional bool			recvtos		= 8;
 	optional bool			recvttl		= 9;
+	optional uint32			tclass		= 10;
+	optional bool			recvtclass	= 11;
 }
 
 message inet_sk_entry {
