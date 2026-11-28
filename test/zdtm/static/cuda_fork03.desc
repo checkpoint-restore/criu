@@ -1,0 +1,2 @@
+{'flavor': 'h', 'flags': 'suid noauto cuda crfail', 'dopts': '--plugin-option=cuda_plugin.fork-inherited=discard',
+ 'dump_error': 'after its checkpoint; it cannot be restored on /dev/null', 'timeout': 60}
