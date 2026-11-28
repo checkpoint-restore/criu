@@ -24,6 +24,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 
 #define CRIU_PLUGIN_GEN_VERSION(a, b, c) (((a) << 16) + ((b) << 8) + (c))
 #define CRIU_PLUGIN_VERSION_MAJOR	 0
@@ -69,6 +70,7 @@ enum {
 	CR_PLUGIN_HOOK__UPDATE_INETSK = 15,
 	CR_PLUGIN_HOOK__DUMP_FINISH = 16,
 	CR_PLUGIN_HOOK__OMIT_DEVICE_VMA = 17,
+	CR_PLUGIN_HOOK__CHECK_EPOLL_TARGET = 18,
 
 	CR_PLUGIN_HOOK__MAX
 };
@@ -109,6 +111,16 @@ DECLARE_PLUGIN_HOOK_ARGS(CR_PLUGIN_HOOK__DUMP_FINISH, int ret);
  */
 DECLARE_PLUGIN_HOOK_ARGS(CR_PLUGIN_HOOK__OMIT_DEVICE_VMA, int pid, uint64_t start, uint64_t end,
 			 const struct stat *stat);
+/*
+ * Check whether a saved epoll watch can be restored. epfd is CRIU's local
+ * epoll descriptor. tfd is the number used to add the watch and toff is its
+ * zero-based index among watches with that number, as used by KCMP_EPOLL_TFD.
+ * When has_stat is true, dev and ino come from the watch in epoll fdinfo.
+ * dev is the superblock device encoded as a userspace dev_t. Return 0 or
+ * -ENOTSUP to accept, or another negative value to fail the dump.
+ */
+DECLARE_PLUGIN_HOOK_ARGS(CR_PLUGIN_HOOK__CHECK_EPOLL_TARGET, int epfd, uint32_t tfd, uint32_t toff, dev_t dev,
+			 uint64_t ino, bool has_stat);
 
 enum {
 	CR_PLUGIN_STAGE__DUMP,
