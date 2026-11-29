@@ -22,6 +22,8 @@ SYNOPSIS
 
 *crit* 'decompress' [-h] [--in-place] dir
 
+*crit* 'merge' [-h] -o OUT dir
+
 DESCRIPTION
 -----------
 *crit* is a feature-rich replacement for existing *criu* show.
@@ -66,6 +68,18 @@ Positional Arguments
     may still contain compressed payloads. By default, rewritten files are
     preserved with a *.bak* suffix; use *--in-place* to skip these backup
     files. Existing *.bak* files are never overwritten.
+
+*merge*::
+    resolve an incremental checkpoint (one dumped with *--prev-images-dir*)
+    against its chain of parent directories and write a standalone copy of
+    it into the new directory 'OUT'. Every pagemap entry whose pages live in
+    a parent snapshot is rewritten as a present entry and its pages are
+    copied into the new *pages-*.img*; all other images are copied
+    unchanged and no *parent* link is created. The source chain is never
+    modified. The output is assembled in a temporary directory next to
+    'OUT' and renamed into place only after all images are written. Chains
+    with compressed or lazy pages are rejected, as are parent links that
+    form a cycle.
 
 Both transformations preserve the ownership, permissions, ACLs, security
 labels, and other extended attributes of rewritten images. All output is
