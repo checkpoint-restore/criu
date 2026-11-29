@@ -359,6 +359,11 @@ function test_commit_transactions {
 		python3 "$CRIT_TRANSACTION_TESTS" -v
 }
 
+function test_merge_regressions {
+	PYTHONPATH="${BASE_DIR}/lib:${BASE_DIR}/crit" \
+		python3 "${CRIT_TEST_DIR}/crit_merge_tests.py"
+}
+
 function test_compress_regressions {
 	PYTHONPATH="${BASE_DIR}/lib:${BASE_DIR}/crit" \
 		python3 "$CRIT_COMPRESSION_TESTS"
@@ -682,6 +687,7 @@ gen_imgs
 run_test1
 run_test2
 run_test_legacy
+test_merge_regressions
 
 # Skip compress/decompress tests if lz4 or CRIU compression is unavailable
 if PYTHONPATH="${BASE_DIR}/lib" python3 "$COMPRESSION_IMAGE_HELPER" \

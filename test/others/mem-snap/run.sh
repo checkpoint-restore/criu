@@ -11,3 +11,4 @@ set -e
 ./run-snap-dedup.sh
 #./run-snap-maps04.sh
 ./run-snap.sh
+./run-snap-merge.sh
