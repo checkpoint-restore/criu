@@ -15,6 +15,7 @@
 #include "types.h"
 #include "common/compiler.h"
 #include "crtools.h"
+#include "cr-errno.h"
 #include "files.h"
 #include "cr_options.h"
 #include "imgset.h"
@@ -1837,6 +1838,7 @@ int dump_verify_tty_sids(void)
 					pr_msg("Task attached to shell terminal. "
 					       "Consider using --" OPT_SHELL_JOB " option. "
 					       "More details on http://criu.org/Simple_loop\n");
+					set_cr_errno(ENOTTY);
 					ret = -1;
 				}
 			}

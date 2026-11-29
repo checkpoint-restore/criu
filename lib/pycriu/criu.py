@@ -339,6 +339,9 @@ class CRIUExceptionExternal(CRIUException):
         elif self.typ == rpc.DUMP and self.errno == errno.ESRCH:
             s += "No process with such pid"
 
+        elif self.typ == rpc.DUMP and self.errno == errno.ENOTTY:
+            s += "Consider using --shell-job (opts.shell_job = True)"
+
         elif self.typ == rpc.RESTORE and self.errno == errno.EEXIST:
             s += "Process with requested pid already exists"
 
