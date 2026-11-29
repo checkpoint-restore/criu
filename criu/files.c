@@ -526,12 +526,14 @@ static int is_writable_psi_fd(struct fd_parms *p, int lfd)
 	/* Check for *.pressure on cgroup2 */
 	if (p->fs_type == CGROUP2_SUPER_MAGIC) {
 		char *base = strrchr(link.name, '/');
+		size_t len;
+
 		if (!base)
 			base = link.name;
 		else
 			base++; /* Skip '/' */
 
-		size_t len = strlen(base);
+		len = strlen(base);
 		if (len >= 9 && strcmp(base + len - 9, ".pressure") == 0)
 			return 1;
 	}
