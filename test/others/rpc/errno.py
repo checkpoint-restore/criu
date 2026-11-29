@@ -1,7 +1,13 @@
 #!/usr/bin/python3
 # Test criu errno
 
-import socket, os, errno
+import errno
+import fcntl
+import os
+import signal
+import socket
+import subprocess
+import termios
 import rpc_pb2 as rpc
 import argparse
 
@@ -122,6 +128,39 @@ class test:
 
         print('Success')
 
+    def dump_shell_job(self, stdin, errmsg):
+        req = self.get_base_req()
+        req.type = rpc.DUMP
+        req.opts.network_lock = rpc.SKIP
+
+        with subprocess.Popen(["sleep", "600"], stdin=stdin,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as job:
+            try:
+                req.opts.pid = job.pid
+                self.send_req(req)
+                resp = self.recv_resp()
+                self.check_resp(resp, rpc.DUMP, errno.ENOTTY, errmsg)
+            finally:
+                job.kill()
+
+    def shell_jobs(self):
+        print('Try to dump a shell job without a terminal')
+        self.dump_shell_job(subprocess.DEVNULL, 'is not a session leader')
+
+        print('Try to dump a shell job attached to its terminal')
+        # run.sh starts us with setsid. Give this session a controlling
+        # terminal and ignore the hangup when we close the controller.
+        previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        try:
+            controller, terminal = os.openpty()
+            with os.fdopen(controller, 'rb'), os.fdopen(terminal, 'rb') as tty:
+                fcntl.ioctl(tty, termios.TIOCSCTTY, 0)
+                self.dump_shell_job(tty, 'Found dangling tty')
+        finally:
+            signal.signal(signal.SIGHUP, previous)
+
+        print('Success')
+
     def bad_request(self):
         print('Try to send criu invalid request type')
 
@@ -154,6 +193,7 @@ class test:
         self.no_process()
         self.process_exists()
         self.bad_options()
+        self.shell_jobs()
         self.bad_request()
         self.child_first_err()
 
