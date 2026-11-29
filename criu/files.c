@@ -516,7 +516,7 @@ static int is_writable_psi_fd(struct fd_parms *p, int lfd)
 	if (fill_fdlink(lfd, p, &link) < 0)
 		return 0;
 
-	/* Check for /proc/pressure/* on procfs */
+	// Check for /proc/pressure/* on procfs
 	if (p->fs_type == PROC_SUPER_MAGIC) {
 		/* link.name starts with '.', so check for "/pressure/" in the path */
 		if (strstr(link.name, "/pressure/") != NULL)
