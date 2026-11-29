@@ -4,11 +4,12 @@ import bisect
 import errno
 import json
 import os
+import shutil
 import signal
 import stat
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 import pycriu
 from . import __version__
@@ -412,6 +413,7 @@ COPY_CHUNK_SIZE = 1024 * 1024
 UINT32_MAX = (1 << 32) - 1
 UINT64_MAX = (1 << 64) - 1
 PE_PARENT = 1 << 0
+PE_LAZY = 1 << 1
 PE_PRESENT = 1 << 2
 PE_PAYLOAD_ALIGNED = 1 << 3
 MAP_SHARED = 1 << 0
@@ -1471,6 +1473,156 @@ def _stage_decompressed_pagemap(staged, directory, pagemap_name, pages_name,
     return stats
 
 
+def _snapshot_chain(directory):
+    chain = []
+    current = os.path.realpath(directory)
+    while True:
+        if current in chain:
+            raise CritTransformError(
+                "parent images form a cycle at %s" % current)
+        if not os.path.isdir(current):
+            raise CritTransformError(
+                "parent images directory %s is missing" % current)
+        chain.append(current)
+        link = os.path.join(current, CR_PARENT_LINK)
+        if not os.path.lexists(link):
+            return chain
+        current = os.path.realpath(link)
+
+
+class _PagemapLevel:
+    def __init__(self, directory, pagemap_name):
+        with open(os.path.join(directory, pagemap_name), 'rb') as image:
+            pagemap = pycriu.images.load(image)
+        if not pagemap['entries']:
+            raise CritTransformError("%s/%s has no pagemap head" %
+                                     (directory, pagemap_name))
+        self.magic = pagemap['magic']
+        self.head = pagemap['entries'][0]
+        self.entries = pagemap['entries'][1:]
+        self.pages_name = 'pages-%d.img' % self.head['pages_id']
+        self.pages_path = os.path.join(directory, self.pages_name)
+        self.spans = sorted(self._spans(pagemap_name))
+        self.starts = [span[0] for span in self.spans]
+
+    def _spans(self, pagemap_name):
+        offset = 0
+        for index, entry in enumerate(self.entries, 1):
+            flags = _pagemap_flags(entry)
+            if _has_compression_metadata(entry) or flags & PE_PAYLOAD_ALIGNED:
+                _entry_error(pagemap_name, index,
+                             "compressed payloads cannot be merged")
+            if flags & PE_LAZY and not flags & PE_PRESENT:
+                _entry_error(pagemap_name, index,
+                             "lazy pages are not stored in the images")
+            start = entry['vaddr']
+            end = start + _get_nr_pages(entry) * PAGE_SIZE
+            yield start, end, flags, offset
+            if flags & PE_PRESENT:
+                offset += end - start
+
+    def locate(self, address):
+        index = bisect.bisect_right(self.starts, address) - 1
+        if index < 0 or address >= self.spans[index][1]:
+            raise CritTransformError("%s has no pagemap entry for 0x%x" %
+                                     (self.pages_path, address))
+        return self.spans[index]
+
+
+def _copy_resolved(levels, sources, depth, address, end, output):
+    level = levels[depth]
+    while address < end:
+        start, stop, flags, offset = level.locate(address)
+        chunk_end = min(stop, end)
+        if flags & PE_PRESENT:
+            sources[depth].seek(offset + address - start)
+            _copy_exact(sources[depth], output, chunk_end - address,
+                        level.pages_name)
+        elif flags & PE_PARENT and depth + 1 < len(levels):
+            _copy_resolved(levels, sources, depth + 1, address, chunk_end,
+                           output)
+        else:
+            raise CritTransformError("%s has no pages for 0x%x-0x%x" %
+                                     (level.pages_path, address, chunk_end))
+        address = chunk_end
+
+
+def _merge_pagemap(chain, pagemap_name, output_dir):
+    levels = []
+    for directory in chain:
+        if not os.path.isfile(os.path.join(directory, pagemap_name)):
+            break
+        levels.append(_PagemapLevel(directory, pagemap_name))
+    leaf = levels[0]
+    merged_entries = [dict(leaf.head)]
+
+    with ExitStack() as stack:
+        sources = [stack.enter_context(open(level.pages_path, 'rb'))
+                   for level in levels]
+        output = stack.enter_context(
+            open(os.path.join(output_dir, leaf.pages_name), 'wb'))
+        for entry in leaf.entries:
+            flags = _pagemap_flags(entry)
+            merged = dict(entry)
+            if flags & (PE_PRESENT | PE_PARENT):
+                merged.pop('in_parent', None)
+                merged['flags'] = (flags & ~PE_PARENT) | PE_PRESENT
+                start = entry['vaddr']
+                end = start + _get_nr_pages(entry) * PAGE_SIZE
+                _copy_resolved(levels, sources, 0, start, end, output)
+            merged_entries.append(merged)
+        output.flush()
+        os.fsync(output.fileno())
+
+    with open(os.path.join(output_dir, pagemap_name), 'wb') as image:
+        pycriu.images.dump({'magic': leaf.magic, 'entries': merged_entries},
+                           image)
+
+
+def _copy_snapshot_files(source, destination):
+    for name in sorted(os.listdir(source)):
+        path = os.path.join(source, name)
+        if name == CR_PARENT_LINK or name.startswith(('pagemap-', 'pages-')):
+            continue
+        if os.path.isfile(path) and not os.path.islink(path):
+            shutil.copy2(path, os.path.join(destination, name))
+
+
+def merge_cmd(opts):
+    output = os.path.abspath(opts['out'])
+    if os.path.lexists(output):
+        print("Error: %s already exists" % output, file=sys.stderr)
+        return 1
+
+    staging = None
+    try:
+        staging = tempfile.mkdtemp(
+            prefix='.%s.crit-merge-' % os.path.basename(output),
+            dir=os.path.dirname(output))
+        chain = _snapshot_chain(opts['dir'])
+        for directory in chain:
+            if _inventory_compression_mode(_load_inventory(directory)[1]):
+                raise CritTransformError(
+                    "%s holds compressed pages; run 'crit decompress' "
+                    "on every directory of the chain first" % directory)
+        _copy_snapshot_files(chain[0], staging)
+        for name in sorted(os.listdir(chain[0])):
+            if _is_pagemap_image(name):
+                _merge_pagemap(chain, name, staging)
+        os.chmod(staging, stat.S_IMODE(os.stat(chain[0]).st_mode))
+        os.rename(staging, output)
+    except BaseException as exc:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+        if not isinstance(exc, Exception):
+            raise
+        print("Error: failed to merge checkpoint: %s" % exc, file=sys.stderr)
+        return 1
+
+    print("Merged %d image directories into %s" % (len(chain), output))
+    return 0
+
+
 def compress_cmd(opts):
     lz4_block = _load_lz4_block()
     if lz4_block is None:
@@ -1672,6 +1824,16 @@ def main():
     decompress_parser.add_argument('--in-place', action='store_true',
                                     help='Skip creating backup files')
     decompress_parser.set_defaults(func=decompress_cmd)
+
+    # Merge
+    merge_parser = subparsers.add_parser(
+        'merge',
+        help='flatten an incremental checkpoint and its parents into a '
+             'standalone image directory')
+    merge_parser.add_argument('dir')
+    merge_parser.add_argument('-o', '--out', required=True,
+                              help='directory to create for the merged images')
+    merge_parser.set_defaults(func=merge_cmd)
 
     opts = vars(parser.parse_args())
 
