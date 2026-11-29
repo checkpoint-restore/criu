@@ -371,12 +371,13 @@ class bpfmap_data_extra_handler:
         return base64.encodebytes(data).decode('utf-8')
 
     def dump(self, extra, f, pload):
-        data = base64.decodebytes(extra)
+        data = decode_base64_data(extra)
         f.write(data)
 
     def skip(self, f, pload):
-        f.seek(pload.bytes, os.SEEK_CUR)
-        return pload.bytes
+        size = pload.keys_bytes + pload.values_bytes
+        f.seek(size, os.SEEK_CUR)
+        return size
 
 
 class ipc_sem_set_handler:
