@@ -1,6 +1,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <string.h>
 
 #include <linux/limits.h>
 #include <linux/major.h>
@@ -495,6 +496,49 @@ static int dump_chrdev(struct fd_parms *p, int lfd, FdinfoEntry *e)
 	return err;
 }
 
+/*
+ * Check if the file descriptor is a writable PSI file that we cannot dump.
+ * Returns 1 if it's a writable PSI fd, 0 otherwise.
+ */
+static int is_writable_psi_fd(struct fd_parms *p, int lfd)
+{
+	struct fd_link link;
+
+	/* Only check writable descriptors (O_WRONLY or O_RDWR) */
+	if (!(p->flags & (O_WRONLY | O_RDWR)))
+		return 0;
+
+	/* O_PATH descriptors don't have the actual file open for I/O */
+	if (p->flags & O_PATH)
+		return 0;
+
+	/* Get the file path */
+	if (fill_fdlink(lfd, p, &link) < 0)
+		return 0;
+
+	/* Check for /proc/pressure/* on procfs */
+	if (p->fs_type == PROC_SUPER_MAGIC) {
+		/* link.name starts with '.', so check for "/pressure/" in the path */
+		if (strstr(link.name, "/pressure/") != NULL)
+			return 1;
+	}
+
+	/* Check for *.pressure on cgroup2 */
+	if (p->fs_type == CGROUP2_SUPER_MAGIC) {
+		char *base = strrchr(link.name, '/');
+		if (!base)
+			base = link.name;
+		else
+			base++; /* Skip '/' */
+
+		size_t len = strlen(base);
+		if (len >= 9 && strcmp(base + len - 9, ".pressure") == 0)
+			return 1;
+	}
+
+	return 0;
+}
+
 static int dump_one_file(struct pid *pid, int fd, int lfd, struct fd_opts *opts, struct parasite_ctl *ctl,
 			 FdinfoEntry *e, struct parasite_drain_fd *dfds)
 {
@@ -504,6 +548,12 @@ static int dump_one_file(struct pid *pid, int fd, int lfd, struct fd_opts *opts,
 
 	if (fill_fd_params(pid, fd, lfd, opts, &p) < 0) {
 		pr_err("Can't get stat on %d\n", fd);
+		return -1;
+	}
+
+	/* Check for writable PSI descriptors - cannot be dumped */
+	if (is_writable_psi_fd(&p, lfd)) {
+		pr_err("Refusing to dump writable PSI descriptor fd %d\n", fd);
 		return -1;
 	}
 
