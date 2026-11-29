@@ -1131,6 +1131,12 @@ CRIU to read symlinks in /proc/[pid]/map_files.
 Without access to /proc/[pid]/map_files checkpointing/restoring processes
 that have mapped deleted files may not be possible.
 
+Similarly, the seccomp-suspend feature (required to checkpoint a process with
+a seccomp filter) requires *CAP_SYS_ADMIN* in the init user namespace. The
+kernel's *PTRACE_O_SUSPEND_SECCOMP* check uses *capable(CAP_SYS_ADMIN)* which
+is evaluated against the init namespace. Holding *CAP_CHECKPOINT_RESTORE* is
+not sufficient for this feature, even in the init namespace.
+
 Independent of the capabilities it is always necessary to use "*--unprivileged*" to
 accept *criu*'s limitation in non-root mode.
 
