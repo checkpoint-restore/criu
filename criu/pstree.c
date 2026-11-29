@@ -15,6 +15,7 @@
 #include "dump.h"
 #include "util.h"
 #include "net.h"
+#include "cr-errno.h"
 
 #include "protobuf.h"
 #include "images/pstree.pb-c.h"
@@ -345,6 +346,7 @@ int dump_pstree(struct pstree_item *root_item)
 			pr_err("The root process %d is not a session leader. "
 			       "Consider using --" OPT_SHELL_JOB " option\n",
 			       vpid(item));
+			set_cr_errno(ENOTTY);
 			return -1;
 		}
 	}

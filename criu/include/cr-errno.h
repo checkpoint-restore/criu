@@ -9,6 +9,7 @@ int get_cr_errno(void);
  * ESRCH	- no process can be found corresponding to that specified by pid
  * EEXIST	- process with such pid already exists
  * EBADRQC	- bad options
+ * ENOTTY	- dumping this process tree requires --shell-job
  */
 
 #define set_task_cr_err(new_err) atomic_cmpxchg(&task_entries->cr_err, 0, new_err)
