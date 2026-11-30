@@ -283,3 +283,81 @@ void test_pagemap_dedup_pe_lazy(void)
 	opts.lazy_pages = saved_lazy;
 	opts.image_io_mode = saved_io_mode;
 }
+
+static void run_async_read_case(int dfd, bool disable_dedup, const char *pages_path,
+				uint8_t expected_after)
+{
+	struct page_read pr;
+	uint8_t *buf;
+	size_t i;
+
+	buf = malloc(2 * PAGE_SIZE);
+	assert(buf);
+	memset(buf, 0, 2 * PAGE_SIZE);
+
+	assert(open_page_read_at(dfd, 1, &pr, PR_TASK | PR_MOD) == 1);
+	if (disable_dedup)
+		page_read_disable_dedup(&pr);
+
+	assert(pr.seek_pagemap(&pr, 0x10000) == 1);
+	assert(pr.read_pages(&pr, 0x10000, 2, buf, PR_ASYNC) == 1);
+	assert(pr.sync(&pr) == 0);
+	for (i = 0; i < 2 * PAGE_SIZE; i++)
+		assert(buf[i] == 0x55);
+
+	pr.close(&pr);
+	free(buf);
+
+	assert_page_fill(pages_path, 0, expected_after);
+	assert_page_fill(pages_path, 1, expected_after);
+}
+
+void test_pagemap_async_disable_dedup(void)
+{
+	char tmpl[] = "/tmp/criu-pm-async-XXXXXX";
+	char *dir;
+	char pages_path[PATH_MAX];
+	char pagemap_path[PATH_MAX];
+	const struct test_pe_spec specs[] = {
+		{ .vaddr = 0x10000, .nr_pages = 2, .flags = PE_PRESENT, .fill = 0x55 },
+	};
+	bool saved_auto_dedup = opts.auto_dedup;
+	bool saved_stream = opts.stream;
+	bool saved_lazy = opts.lazy_pages;
+	int saved_io_mode = opts.image_io_mode;
+	int dfd;
+
+	if (!__page_size)
+		__page_size = (unsigned)sysconf(_SC_PAGESIZE);
+
+	dir = mkdtemp(tmpl);
+	assert(dir);
+	create_snapshot_files(dir, 1, 1, specs, sizeof(specs) / sizeof(specs[0]));
+
+	assert(snprintf(pages_path, sizeof(pages_path), "%s/pages-1.img", dir) <
+	       (int)sizeof(pages_path));
+	assert(snprintf(pagemap_path, sizeof(pagemap_path), "%s/pagemap-1.img", dir) <
+	       (int)sizeof(pagemap_path));
+
+	opts.auto_dedup = true;
+	opts.stream = false;
+	opts.lazy_pages = false;
+	opts.image_io_mode = IMAGE_IO_WRITEBACK;
+
+	dfd = open(dir, O_RDONLY | O_DIRECTORY);
+	assert(dfd >= 0);
+
+	run_async_read_case(dfd, true, pages_path, 0x55);
+	run_async_read_case(dfd, false, pages_path, 0x00);
+
+	close(dfd);
+
+	opts.auto_dedup = saved_auto_dedup;
+	opts.stream = saved_stream;
+	opts.lazy_pages = saved_lazy;
+	opts.image_io_mode = saved_io_mode;
+
+	unlink_if_present(pages_path);
+	unlink_if_present(pagemap_path);
+	assert(rmdir(dir) == 0);
+}
