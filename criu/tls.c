@@ -204,10 +204,10 @@ static inline void tls_handshake_verification_status_print(int ret, unsigned sta
 	gnutls_datum_t out;
 	int type = gnutls_certificate_type_get(session);
 
-	if (!gnutls_certificate_verification_status_print(status, type, &out, 0))
+	if (!gnutls_certificate_verification_status_print(status, type, &out, 0)) {
 		pr_err("%s\n", out.data);
-
-	gnutls_free(out.data);
+		gnutls_free(out.data);
+	}
 }
 
 static int tls_x509_verify_peer_cert(void)
