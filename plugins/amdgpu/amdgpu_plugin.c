@@ -463,10 +463,12 @@ int amdgpu_plugin_handle_device_vma(int fd, const struct stat *st_buf)
 	struct stat st_kfd;
 	int ret = 0;
 
+	/* Without /dev/kfd the device is not ours, let another plugin take it */
 	ret = stat(AMDGPU_KFD_DEVICE, &st_kfd);
 	if (ret == -1) {
-		pr_perror("stat error for /dev/kfd");
-		return ret;
+		pr_debug("No /dev/kfd, device %u:%u is not an AMD GPU\n",
+			 major(st_buf->st_rdev), minor(st_buf->st_rdev));
+		return -ENOTSUP;
 	}
 
 	/* If input device is KFD return device as supported */
