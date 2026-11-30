@@ -156,12 +156,12 @@ static int kill_helper(pid_t pid)
 
 	if (kill(pid, SIGKILL) < 0) {
 		pr_perror("Could not kill temporary process with pid: %d", pid);
-		goto err;
+		goto err_unblock;
 	}
 
 	if (waitpid(pid, &status, 0) != pid) {
 		pr_perror("Could not wait on temporary process with pid: %d", pid);
-		goto err;
+		goto err_unblock;
 	}
 
 	/* Restore the original signal mask after tmp process has terminated */
@@ -181,6 +181,9 @@ static int kill_helper(pid_t pid)
 	}
 
 	return 0;
+err_unblock:
+	if (sigprocmask(SIG_SETMASK, &oldmask, NULL) == -1)
+		pr_perror("Cannot clear blocked signals");
 err:
 	return -1;
 }
