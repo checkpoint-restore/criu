@@ -243,6 +243,7 @@ TST_NOFILE	:=				\
 		aio01				\
 		fd				\
 		fd01				\
+		min_fdsize			\
 		apparmor				\
 		apparmor_stacking				\
 		seccomp_strict			\
@@ -671,6 +672,7 @@ pthread_timers_h:	LDLIBS += -lrt -pthread
 leader_posix_timer:	LDLIBS += -lrt -pthread
 dead_thread_posix_timer:	LDLIBS += -lrt -pthread
 different_creds:	LDLIBS += -pthread
+min_fdsize:		LDLIBS += -pthread
 sigpending:		LDLIBS += -pthread
 sigaltstack:		LDLIBS += -pthread
 seccomp_filter_tsync:	LDLIBS += -pthread
