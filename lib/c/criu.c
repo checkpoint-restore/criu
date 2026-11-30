@@ -1960,6 +1960,7 @@ int criu_local_dump_iters(criu_opts *opts, int (*more)(criu_predump_info pi))
 		}
 
 		criu_resp__free_unpacked(resp, NULL);
+		resp = NULL;
 
 		if (uret == 0)
 			break;
