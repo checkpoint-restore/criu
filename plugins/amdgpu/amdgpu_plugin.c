@@ -465,6 +465,16 @@ int amdgpu_plugin_handle_device_vma(int fd, const struct stat *st_buf)
 
 	ret = stat(AMDGPU_KFD_DEVICE, &st_kfd);
 	if (ret == -1) {
+		/*
+		 * Without /dev/kfd this plugin cannot handle the mapping.
+		 * run_plugins() calls the next plugin only if this hook
+		 * returns -ENOTSUP.
+		 */
+		if (errno == ENOENT) {
+			pr_info("%s not found, not handling device %u:%u\n", AMDGPU_KFD_DEVICE,
+				major(st_buf->st_rdev), minor(st_buf->st_rdev));
+			return -ENOTSUP;
+		}
 		pr_perror("stat error for /dev/kfd");
 		return ret;
 	}
@@ -477,7 +487,7 @@ int amdgpu_plugin_handle_device_vma(int fd, const struct stat *st_buf)
 
 	/* Determine if input is a DRM device and therefore is supported */
 	ret = amdgpu_plugin_drm_handle_device_vma(fd, st_buf);
-	if (ret)
+	if (ret && ret != -ENOTSUP)
 		pr_err("Can't handle VMAs of input device - %s\n",
 		       strerror(-ret));
 
@@ -1473,6 +1483,15 @@ int amdgpu_plugin_dump_file(int fd, int id)
 
 	ret = stat(AMDGPU_KFD_DEVICE, &st_kfd);
 	if (ret == -1) {
+		/*
+		 * Without /dev/kfd this plugin cannot dump the file.
+		 * Return -ENOTSUP so that run_plugins() offers it to
+		 * the next plugin.
+		 */
+		if (errno == ENOENT) {
+			pr_info("%s not found, not handling file %d\n", AMDGPU_KFD_DEVICE, id);
+			return -ENOTSUP;
+		}
 		pr_perror("fstat error for /dev/kfd");
 		return -1;
 	}
