@@ -145,7 +145,7 @@ int amdgpu_plugin_drm_handle_device_vma(int fd, const struct stat *st)
 	if ((major(st->st_rdev) != major(drm.st_rdev)) ||
 		(minor(st->st_rdev) < minor(drm.st_rdev)) ||
 		(minor(st->st_rdev) > DRM_LAST_RENDER_NODE)) {
-		pr_err("Can't handle VMA mapping of input device\n");
+		pr_debug("Can't handle VMA mapping of input device\n");
 		return -ENOTSUP;
 	}
 
