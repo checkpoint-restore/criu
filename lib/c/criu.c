@@ -517,6 +517,21 @@ int criu_set_decompress_threads(unsigned int threads)
 	return criu_local_set_decompress_threads(global_opts, threads);
 }
 
+int criu_local_set_min_fdsize(criu_opts *opts, unsigned int min_fdsize)
+{
+	if (min_fdsize > INT_MAX)
+		return -EINVAL;
+
+	opts->rpc->has_min_fdsize = true;
+	opts->rpc->min_fdsize = min_fdsize;
+	return 0;
+}
+
+int criu_set_min_fdsize(unsigned int min_fdsize)
+{
+	return criu_local_set_min_fdsize(global_opts, min_fdsize);
+}
+
 void criu_local_set_auto_dedup(criu_opts *opts, bool auto_dedup)
 {
 	opts->rpc->has_auto_dedup = true;
