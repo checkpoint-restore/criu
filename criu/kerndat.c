@@ -1472,7 +1472,7 @@ static int kerndat_tun_netns(void)
 	return check_tun_netns_cr(&kdat.tun_ns);
 }
 
-static bool kerndat_has_clone3_set_tid(void)
+static int kerndat_has_clone3_set_tid(void)
 {
 	pid_t pid;
 	struct _clone_args args = {};
