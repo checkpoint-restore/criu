@@ -170,6 +170,13 @@ message criu_opts {
 	/* Plugin-owned namespaced options in PLUGIN.NAME[=VALUE] form. */
 	repeated string			plugin_options		= 77;
 	optional bool			stream			= 78;
+	/*
+	 * Pre-expand restored tasks' file descriptor table to at least this
+	 * many entries before cloning threads, clamped to CRIU's own
+	 * RLIMIT_NOFILE (fs.nr_open when privileged). 0 keeps the default
+	 * sizing. CRIU reads this field only on restore.
+	 */
+	optional uint32			min_fdsize		= 79;
 /*	optional bool			check_mounts		= 128;	*/
 }
 

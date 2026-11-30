@@ -1101,6 +1101,16 @@ class criu_rpc:
                             "--decompress-threads requires a value")
                     val = args.pop(0)
                 criu.opts.decompress_threads = int(val)
+            elif arg == "--min-fdsize" or \
+                    arg.startswith("--min-fdsize="):
+                if "=" in arg:
+                    val = arg.split("=", 1)[1]
+                else:
+                    if not args:
+                        raise test_fail_exc(
+                            "--min-fdsize requires a value")
+                    val = args.pop(0)
+                criu.opts.min_fdsize = int(val)
             else:
                 raise test_fail_exc(
                     'RPC for %s(%s) required' % (arg, args))

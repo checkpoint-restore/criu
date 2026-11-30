@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <errno.h>
 #include <string.h>
 #include <sys/types.h>
@@ -912,6 +913,14 @@ static int setup_opts_from_req(int sk, CriuOpts *req)
 			goto err;
 		}
 		opts.decompress_threads = req->decompress_threads;
+	}
+
+	if (req->has_min_fdsize) {
+		if (req->min_fdsize > INT_MAX) {
+			pr_err("Invalid min_fdsize value %u\n", req->min_fdsize);
+			goto err;
+		}
+		opts.min_fdsize = (int)req->min_fdsize;
 	}
 
 	if (check_options())
