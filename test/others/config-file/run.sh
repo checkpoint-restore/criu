@@ -105,4 +105,8 @@ $CRIU check --file-validation filesizefilesize
 $CRIU dump --file-validation filesize
 $CRIU restore --file-validation buildid
 $CRIU check --file-validation buildid --deprecated
+$CRIU check --min-fdsize 0
+$CRIU check --min-fdsize 8192
+$CRIU check --min-fdsize -1
+$CRIU check --min-fdsize abc
 exit 0

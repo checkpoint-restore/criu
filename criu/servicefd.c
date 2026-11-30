@@ -12,6 +12,7 @@
 
 #include "util.h"
 #include "bitops.h"
+#include "cr_options.h"
 #include "pstree.h"
 #include "files.h"
 #include "rst_info.h"
@@ -94,6 +95,9 @@ int init_service_fd(void)
 	}
 
 	service_fd_rlim_cur = (int)rlimit.rlim_cur;
+	if (opts.min_fdsize > service_fd_rlim_cur)
+		pr_warn("Clamping --min-fdsize %d to CRIU's RLIMIT_NOFILE (%d)\n",
+			opts.min_fdsize, service_fd_rlim_cur);
 	return 0;
 }
 
@@ -242,7 +246,8 @@ static int move_service_fd(struct pstree_item *me, int type, int new_id, int new
 
 static int choose_service_fd_base(struct pstree_item *me)
 {
-	int nr, real_nr, fdt_nr = 1, id = rsti(me)->service_fd_id;
+	int nr, real_nr, min_fdsize = 0, fdt_nr = 1, id = rsti(me)->service_fd_id;
+	unsigned long long nr_aligned;
 
 	if (rsti(me)->fdt) {
 		/* The base is set by owner of fdt (id 0) */
@@ -269,20 +274,30 @@ static int choose_service_fd_base(struct pstree_item *me)
 	nr += 16; /* Safety pad */
 	real_nr = nr;
 
-	nr /= (1024 / sizeof(void *));
-	if (nr)
-		nr = 1 << (32 - __builtin_clz(nr));
-	else
-		nr = 1;
-	nr *= (1024 / sizeof(void *));
+	if (opts.min_fdsize > 0) {
+		min_fdsize = min(opts.min_fdsize, service_fd_rlim_cur);
+		if (min_fdsize - 1 > nr)
+			nr = min_fdsize - 1;
+	}
 
-	if (nr > service_fd_rlim_cur) {
+	nr_aligned = nr / (1024 / sizeof(void *));
+	if (nr_aligned)
+		nr_aligned = 1ULL << (32 - __builtin_clz((unsigned int)nr_aligned));
+	else
+		nr_aligned = 1;
+	nr_aligned *= (1024 / sizeof(void *));
+
+	if (nr_aligned > (unsigned long long)service_fd_rlim_cur) {
 		/* Right border is bigger, than rlim. OK, then just aligned value is enough */
 		nr = round_down(service_fd_rlim_cur, (1024 / sizeof(void *)));
+		if (min_fdsize > nr)
+			nr = min_fdsize;
 		if (nr < real_nr) {
 			pr_err("Can't chose service_fd_base: %d %d\n", nr, real_nr);
 			return -1;
 		}
+	} else {
+		nr = (int)nr_aligned;
 	}
 
 	return nr;
@@ -290,7 +305,7 @@ static int choose_service_fd_base(struct pstree_item *me)
 
 int clone_service_fd(struct pstree_item *me)
 {
-	int id, new_base, i, ret = -1;
+	int id, new_base, i;
 
 	new_base = choose_service_fd_base(me);
 	id = rsti(me)->service_fd_id;
@@ -302,16 +317,20 @@ int clone_service_fd(struct pstree_item *me)
 		return 0;
 
 	/* Dup sfds in memmove() style: they may overlap */
-	if (get_service_fd(LOG_FD_OFF) < new_base - LOG_FD_OFF - SERVICE_FD_MAX * id)
-		for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++)
-			move_service_fd(me, i, id, new_base);
-	else
-		for (i = SERVICE_FD_MAX - 1; i > SERVICE_FD_MIN; i--)
-			move_service_fd(me, i, id, new_base);
+	if (get_service_fd(LOG_FD_OFF) < new_base - LOG_FD_OFF - SERVICE_FD_MAX * id) {
+		for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++) {
+			if (move_service_fd(me, i, id, new_base))
+				return -1;
+		}
+	} else {
+		for (i = SERVICE_FD_MAX - 1; i > SERVICE_FD_MIN; i--) {
+			if (move_service_fd(me, i, id, new_base))
+				return -1;
+		}
+	}
 
 	service_fd_base = new_base;
 	service_fd_id = id;
-	ret = 0;
 
-	return ret;
+	return 0;
 }

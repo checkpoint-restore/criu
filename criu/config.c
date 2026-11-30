@@ -786,6 +786,7 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 		{ "compress-block", required_argument, 0, 1103 },
 		{ "decompress-threads", required_argument, 0, 1104 },
 		{ "plugin-option", required_argument, 0, 1105 },
+		{ "min-fdsize", required_argument, 0, 1106 },
 		{},
 	};
 
@@ -1179,6 +1180,17 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 			if (parse_image_io_mode(&opts, optarg))
 				return 2;
 			break;
+		case 1106: {
+			char *endptr;
+			long val;
+
+			errno = 0;
+			val = strtol(optarg, &endptr, 10);
+			if (errno || endptr == optarg || *endptr != '\0' || val < 0 || val > INT_MAX)
+				goto bad_arg;
+			opts.min_fdsize = (int)val;
+			break;
+		}
 		case 'V':
 			pr_msg("Version: %s\n", CRIU_VERSION);
 			if (strcmp(CRIU_GITID, "0"))

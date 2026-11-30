@@ -874,6 +874,15 @@ The 'mode' may be one of the following:
 *--skip-file-rwx-check*::
     Skip checking file permissions (r/w/x for u/g/o) on restore.
 
+*--min-fdsize* 'size'::
+    Pre-expand each restored task's file descriptor table to at least 'size'
+    entries (rounded up to the kernel's power-of-two table sizing and clamped
+    to CRIU's own RLIMIT_NOFILE, or fs.nr_open when privileged) before cloning
+    secondary threads. This avoids repeated multithreaded expand_fdtable() ->
+    synchronize_rcu() stalls when restored processes open many file
+    descriptors after restore. A value of 0 (the default) preserves the
+    existing sizing behavior.
+
 *--allow-uprobes*::
     Required when dumped with this option. Refer to this option in the section
     on dumping for more details.
