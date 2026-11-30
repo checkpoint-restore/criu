@@ -1,0 +1,7 @@
+#!/bin/sh
+
+exec python3 -c '
+import ctypes, sys
+fd = ctypes.CDLL(None).eventfd(0, 0)
+sys.exit("eventfd-semaphore" not in open("/proc/self/fdinfo/%d" % fd).read())
+'
