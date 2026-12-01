@@ -551,6 +551,7 @@ int close_fds(int minfd)
 		ret = sscanf(de->d_name, "%d", &fd);
 		if (ret != 1) {
 			pr_err("Can't parse %s\n", de->d_name);
+			closedir(dir);
 			return -1;
 		}
 		if (dfd == fd)
