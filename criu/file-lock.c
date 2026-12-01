@@ -143,7 +143,7 @@ static int lock_btrfs_file_match(pid_t pid, int fd, struct file_lock *fl, struct
 	int ret;
 
 	snprintf(t, sizeof(t), "/proc/%d/fd/%d", pid, fd);
-	ret = readlink(t, link, sizeof(link)) - 1;
+	ret = readlink(t, link, sizeof(link));
 	if (ret < 0) {
 		pr_perror("Can't read link of fd %d", fd);
 		return -1;
