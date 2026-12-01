@@ -393,9 +393,12 @@ static int seccomp_check_image(void)
 			return -1;
 		}
 
-		if (sf->has_prev && sf->prev >= seccomp_img_entry->n_seccomp_filters) {
-			pr_err("Corrupted filter prev in image (index %zu: prev %u, only %zu filters)\n", i,
-			       sf->prev, seccomp_img_entry->n_seccomp_filters);
+		/*
+		 * The dumper always links a filter to one with a lower index,
+		 * so this also rules out chains that loop back on themselves.
+		 */
+		if (sf->has_prev && sf->prev >= i) {
+			pr_err("Corrupted filter prev in image (index %zu: prev %u)\n", i, sf->prev);
 			return -1;
 		}
 	}
