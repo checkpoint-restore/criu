@@ -362,6 +362,47 @@ int seccomp_collect_dump_filters(void)
 	return 0;
 }
 
+/* seccomp_img_entry will be freed per-children after forking */
+static void free_seccomp_filters(void)
+{
+	if (seccomp_img_entry) {
+		seccomp_entry__free_unpacked(seccomp_img_entry, NULL);
+		seccomp_img_entry = NULL;
+	}
+}
+
+/*
+ * Check every filter once, so that a corrupt image is rejected before
+ * any task is restored, whether or not a thread references the filter.
+ */
+static int seccomp_check_image(void)
+{
+	size_t i;
+
+	for (i = 0; i < seccomp_img_entry->n_seccomp_filters; i++) {
+		SeccompFilter *sf = seccomp_img_entry->seccomp_filters[i];
+
+		if (!sf->filter.len || sf->filter.len % sizeof(struct sock_filter)) {
+			pr_err("Corrupted filter len in image (index %zu)\n", i);
+			return -1;
+		}
+
+		/* struct sock_fprog stores the length in 16 bits */
+		if (sf->filter.len / sizeof(struct sock_filter) > BPF_MAXINSNS) {
+			pr_err("Filter too long in image (index %zu)\n", i);
+			return -1;
+		}
+
+		if (sf->has_prev && sf->prev >= seccomp_img_entry->n_seccomp_filters) {
+			pr_err("Corrupted filter prev in image (index %zu: prev %u, only %zu filters)\n", i,
+			       sf->prev, seccomp_img_entry->n_seccomp_filters);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
 /* The seccomp_img_entry will be shared between all children */
 int seccomp_read_image(void)
 {
@@ -383,16 +424,12 @@ int seccomp_read_image(void)
 
 	BUG_ON(!seccomp_img_entry);
 
-	return 0;
-}
-
-/* seccomp_img_entry will be freed per-children after forking */
-static void free_seccomp_filters(void)
-{
-	if (seccomp_img_entry) {
-		seccomp_entry__free_unpacked(seccomp_img_entry, NULL);
-		seccomp_img_entry = NULL;
+	if (seccomp_check_image()) {
+		free_seccomp_filters();
+		return -1;
 	}
+
+	return 0;
 }
 
 void seccomp_rst_reloc(struct thread_restore_args *args)
@@ -442,33 +479,18 @@ int seccomp_prepare_threads(struct pstree_item *item, struct task_restore_args *
 		}
 
 		if (thread_core->seccomp_filter >= seccomp_img_entry->n_seccomp_filters) {
-			pr_err("Corrupted filter index on tid %d (%u > %zu)\n", item->threads[i].ns[0].virt,
-			       thread_core->seccomp_filter, seccomp_img_entry->n_seccomp_filters);
+			pr_err("Corrupted filter index on tid %d (index %u, only %zu filters)\n",
+			       item->threads[i].ns[0].virt, thread_core->seccomp_filter,
+			       seccomp_img_entry->n_seccomp_filters);
 			return -1;
 		}
 
 		sf = seccomp_img_entry->seccomp_filters[thread_core->seccomp_filter];
-		if (sf->filter.len % (sizeof(struct sock_filter))) {
-			pr_err("Corrupted filter len on tid %d (index %u)\n", item->threads[i].ns[0].virt,
-			       thread_core->seccomp_filter);
-			return -1;
-		}
 		filters_size = sf->filter.len;
 		nr_filters = 1;
 
 		while (sf->has_prev) {
-			if (sf->prev >= seccomp_img_entry->n_seccomp_filters) {
-				pr_err("Corrupted filter index on tid %d (%u > %zu)\n", item->threads[i].ns[0].virt,
-				       sf->prev, seccomp_img_entry->n_seccomp_filters);
-				return -1;
-			}
-
 			sf = seccomp_img_entry->seccomp_filters[sf->prev];
-			if (sf->filter.len % (sizeof(struct sock_filter))) {
-				pr_err("Corrupted filter len on tid %d (index %u)\n", item->threads[i].ns[0].virt,
-				       sf->prev);
-				return -1;
-			}
 			filters_size += sf->filter.len;
 			nr_filters++;
 		}
