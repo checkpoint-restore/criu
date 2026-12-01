@@ -374,7 +374,11 @@ int seccomp_read_image(void)
 
 	ret = pb_read_one_eof(img, &seccomp_img_entry, PB_SECCOMP);
 	close_image(img);
-	if (ret <= 0)
+	if (ret < 0) {
+		pr_err("Can't read seccomp image\n");
+		return -1;
+	}
+	if (ret == 0)
 		return 0; /* there were no filters */
 
 	BUG_ON(!seccomp_img_entry);
@@ -431,6 +435,11 @@ int seccomp_prepare_threads(struct pstree_item *item, struct task_restore_args *
 
 		if (args->seccomp_mode != SECCOMP_MODE_FILTER)
 			continue;
+
+		if (!seccomp_img_entry) {
+			pr_err("No seccomp filters in image for tid %d\n", item->threads[i].ns[0].virt);
+			return -1;
+		}
 
 		if (thread_core->seccomp_filter >= seccomp_img_entry->n_seccomp_filters) {
 			pr_err("Corrupted filter index on tid %d (%u > %zu)\n", item->threads[i].ns[0].virt,
