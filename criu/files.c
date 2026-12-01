@@ -1682,7 +1682,8 @@ int inherit_fd_take(char *id)
 }
 
 /*
- * With no output pointer, only check whether the key was configured.
+ * Return true if the key was configured. If requested, *fd receives
+ * an owned descriptor or -1 if it could not be fetched.
  */
 bool inherit_fd_lookup_id(const char *id, int *fd)
 {
@@ -1694,8 +1695,9 @@ bool inherit_fd_lookup_id(const char *id, int *fd)
 		if (fd) {
 			*fd = fdstore_get(inh->inh_fd_id);
 			if (*fd < 0)
-				return false;
-			pr_debug("Found id %s (fd %d) in inherit fd list\n", id, *fd);
+				pr_err("Unable to retrieve inherited fd for %s\n", id);
+			else
+				pr_debug("Found id %s (fd %d) in inherit fd list\n", id, *fd);
 		}
 		return true;
 	}
@@ -1713,7 +1715,7 @@ bool inherited_fd(struct file_desc *d, int *fd)
 	if (!id || !inherit_fd_lookup_id(id, fd))
 		return false;
 
-	if (fd)
+	if (fd && *fd >= 0)
 		pr_info("File %s will be restored from fd %d\n", id, *fd);
 	return true;
 }

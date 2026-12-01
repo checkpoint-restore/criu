@@ -419,7 +419,7 @@ static int memfd_open_fe_fd(struct file_desc *d, int *new_fd)
 	int fd;
 
 	if (inherited_fd(d, new_fd))
-		return 0;
+		return *new_fd < 0 ? -1 : 0;
 
 	fd = memfd_open(d, NULL, false);
 	if (fd < 0)

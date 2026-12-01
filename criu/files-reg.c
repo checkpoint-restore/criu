@@ -2211,6 +2211,8 @@ int open_path(struct file_desc *d, int (*open_cb)(int mntns_root, struct reg_fil
 
 	if (rfi->rfe->ext) {
 		if (inherit_fd_lookup_id(rfi->rfe->name, &tmp)) {
+			if (tmp < 0)
+				return -1;
 			inh_fd = tmp;
 			/*
 			 * PROC_SELF isn't used, because only service
