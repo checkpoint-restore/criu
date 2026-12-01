@@ -1516,7 +1516,9 @@ static CriuResp *recv_resp(int socket_fd)
 	int len;
 
 	/* Check the size of the waiting data. */
-	len = recv(socket_fd, NULL, 0, MSG_TRUNC | MSG_PEEK);
+	do {
+		len = recv(socket_fd, NULL, 0, MSG_TRUNC | MSG_PEEK);
+	} while (len == -1 && errno == EINTR);
 	if (len == -1) {
 		perror("Can't read request");
 		goto err;
@@ -1541,7 +1543,9 @@ static CriuResp *recv_resp(int socket_fd)
 	msg_hdr.msg_iovlen = 1;
 	msg_hdr.msg_control = buf + len;
 	msg_hdr.msg_controllen = cmsg_len;
-	len = recvmsg(socket_fd, &msg_hdr, MSG_TRUNC);
+	do {
+		len = recvmsg(socket_fd, &msg_hdr, MSG_TRUNC);
+	} while (len == -1 && errno == EINTR);
 
 	if (len == -1) {
 		perror("Can't read request");
@@ -1590,6 +1594,7 @@ err:
 static int send_req(int socket_fd, CriuReq *req)
 {
 	unsigned char *buf;
+	ssize_t ret;
 	int len;
 
 	len = criu_req__get_packed_size(req);
@@ -1606,7 +1611,10 @@ static int send_req(int socket_fd, CriuReq *req)
 		goto err;
 	}
 
-	if (write(socket_fd, buf, len) == -1) {
+	do {
+		ret = write(socket_fd, buf, len);
+	} while (ret == -1 && errno == EINTR);
+	if (ret == -1) {
 		perror("Can't send request");
 		goto err;
 	}
@@ -1651,6 +1659,7 @@ static void swrk_wait(criu_opts *opts)
 static int swrk_connect(criu_opts *opts, bool d)
 {
 	int sks[2], pid, ret = -1;
+	ssize_t len;
 
 	if (socketpair(PF_LOCAL, SOCK_SEQPACKET, 0, sks))
 		goto out;
@@ -1705,7 +1714,10 @@ static int swrk_connect(criu_opts *opts, bool d)
 
 	close(sks[1]);
 
-	if (read(sks[0], &pid, sizeof(pid)) != sizeof(pid)) {
+	do {
+		len = read(sks[0], &pid, sizeof(pid));
+	} while (len == -1 && errno == EINTR);
+	if (len != sizeof(pid)) {
 		perror("Can't read swrk pid");
 		goto err;
 	}
@@ -1753,7 +1765,9 @@ static int criu_connect(criu_opts *opts, bool d)
 
 	addr_len += sizeof(addr.sun_family);
 
-	ret = connect(fd, (struct sockaddr *)&addr, addr_len);
+	do {
+		ret = connect(fd, (struct sockaddr *)&addr, addr_len);
+	} while (ret < 0 && errno == EINTR);
 	if (ret < 0) {
 		saved_errno = errno;
 		perror("Can't connect to socket");
