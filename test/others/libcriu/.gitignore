@@ -1,4 +1,5 @@
 test_errno
+test_eintr
 test_iters
 test_notify
 test_self
