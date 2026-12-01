@@ -1417,6 +1417,16 @@ static int check_memory_merge(void)
 	return 0;
 }
 
+static int check_anon_vma_name(void)
+{
+	if (!kdat.has_anon_vma_name) {
+		pr_warn("Anon VMA names aren't supported\n");
+		return -1;
+	}
+
+	return 0;
+}
+
 static int check_statmount_by_fd(void)
 {
 	if (!kdat.has_statmount_by_fd) {
@@ -1907,6 +1917,7 @@ static struct feature_list feature_list[] = {
 	{ "pagemap_scan", check_pagemap_scan },
 	{ "timer_cr_ids", check_timer_cr_ids },
 	{ "memory_merge", check_memory_merge },
+	{ "anon_vma_name", check_anon_vma_name },
 	{ "overlayfs_maps", check_overlayfs_maps },
 	{ "pagemap_scan_guard_pages", check_pagemap_scan_guard_pages },
 	{ "statmount_by_fd", check_statmount_by_fd },

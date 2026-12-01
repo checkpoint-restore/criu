@@ -2703,6 +2703,25 @@ __visible long __export_restore_task(struct task_restore_args *args)
 		}
 	}
 
+	for (i = 0; i < args->vma_names_n; i++) {
+		struct restore_vma_name *vn = &args->vma_names[i];
+
+		ret = sys_prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, vn->start, vn->len, (unsigned long)vn->name);
+		/*
+		 * EBADF means the VMA's file can't be named, e.g. a shared
+		 * segment from an external memory provider. Only private anon
+		 * names must always work.
+		 */
+		if (ret == -EBADF && vn->shared) {
+			pr_warn("Can't name shared VMA %lx-%lx, dropping the name\n", vn->start, vn->start + vn->len);
+			continue;
+		}
+		if (ret) {
+			pr_err("Unable to name VMA %lx-%lx: %ld\n", vn->start, vn->start + vn->len, ret);
+			goto core_restore_end;
+		}
+	}
+
 	/*
 	 * Now when all VMAs are in their places time to set
 	 * up AIO rings.

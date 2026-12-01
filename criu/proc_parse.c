@@ -600,6 +600,21 @@ static inline int handle_vvar_vma(struct vma_area *vma)
 static int handle_vma(pid_t pid, struct vma_area *vma_area, const char *file_path, DIR *map_files_dir,
 		      struct vma_file_info *vfi, struct vma_file_info *prev_vfi, int *vm_file_fd)
 {
+	/*
+	 * Keep the name set with PR_SET_VMA_ANON_NAME. Names on the initial
+	 * heap and stack are lost, since maps shows [heap] and [stack] there.
+	 */
+	if (!strncmp(file_path, "[anon:", 6) || !strncmp(file_path, "[anon_shmem:", 12)) {
+		size_t len;
+
+		vma_area->e->anon_name = xstrdup(strchr(file_path, ':') + 1);
+		if (!vma_area->e->anon_name)
+			goto err;
+		len = strlen(vma_area->e->anon_name);
+		if (len && vma_area->e->anon_name[len - 1] == ']')
+			vma_area->e->anon_name[len - 1] = '\0';
+	}
+
 	if (vma_get_mapfile(file_path, vma_area, map_files_dir, vfi, prev_vfi, vm_file_fd))
 		goto err_bogus_mapfile;
 
@@ -870,6 +885,7 @@ int parse_smaps(pid_t pid, struct vm_area_list *vma_area_list, dump_filemap_t du
 			}
 			/* Merge all vvar vma-s into one. */
 			prev_vma_area->e->end = vma_area->e->end;
+			xfree(vma_area->e->anon_name);
 			xfree(vma_area);
 			vma_area = NULL;
 		} else if (vma_area) {
@@ -878,6 +894,7 @@ int parse_smaps(pid_t pid, struct vm_area_list *vma_area_list, dump_filemap_t du
 			if (rc < 0)
 				goto err;
 			if (rc > 0) {
+				xfree(vma_area->e->anon_name);
 				xfree(vma_area);
 				vma_area = NULL;
 			}
@@ -943,6 +960,8 @@ err_n:
 	if (map_files_dir)
 		closedir(map_files_dir);
 
+	if (vma_area)
+		xfree(vma_area->e->anon_name);
 	xfree(vma_area);
 	return ret;
 }
