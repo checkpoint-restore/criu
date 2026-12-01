@@ -481,6 +481,11 @@ int seccomp_prepare_threads(struct pstree_item *item, struct task_restore_args *
 			return -1;
 		}
 
+		if (!thread_core->has_seccomp_filter) {
+			pr_err("Missing filter index on tid %d\n", item->threads[i].ns[0].virt);
+			return -1;
+		}
+
 		if (thread_core->seccomp_filter >= seccomp_img_entry->n_seccomp_filters) {
 			pr_err("Corrupted filter index on tid %d (index %u, only %zu filters)\n",
 			       item->threads[i].ns[0].virt, thread_core->seccomp_filter,
