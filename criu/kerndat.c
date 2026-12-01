@@ -1726,6 +1726,21 @@ static int kerndat_has_timer_cr_ids(void)
 	return 0;
 }
 
+static int kerndat_has_memory_merge(void)
+{
+	if (prctl(PR_GET_MEMORY_MERGE, 0, 0, 0, 0) < 0) {
+		if (errno != EINVAL) {
+			pr_perror("PR_GET_MEMORY_MERGE failed");
+			return -1;
+		}
+		pr_debug("Per-process KSM isn't supported\n");
+		return 0;
+	}
+
+	kdat.has_memory_merge = true;
+	return 0;
+}
+
 static int kerndat_has_statmount(void)
 {
 	struct cr_statmount smbuf = {};
@@ -2217,6 +2232,10 @@ int kerndat_init(void)
 	}
 	if (!ret && kerndat_has_timer_cr_ids()) {
 		pr_err("kerndat_has_timer_cr_ids has failed when initializing kerndat.\n");
+		ret = -1;
+	}
+	if (!ret && kerndat_has_memory_merge()) {
+		pr_err("kerndat_has_memory_merge has failed when initializing kerndat.\n");
 		ret = -1;
 	}
 	if (!ret && kerndat_has_madv_guard()) {

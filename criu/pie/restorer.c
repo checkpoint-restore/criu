@@ -2676,6 +2676,34 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	}
 
 	/*
+	 * All VMAs are in place now. Kernels without these features were
+	 * caught before the restore, so any error here is a real one.
+	 */
+	if (args->memory_merge >= 0) {
+		ret = sys_prctl(PR_SET_MEMORY_MERGE, args->memory_merge, 0, 0, 0);
+		if (ret) {
+			pr_err("Unable to restore KSM merging %d: %ld\n", args->memory_merge, ret);
+			goto core_restore_end;
+		}
+	}
+
+	if (args->memory_merge > 0) {
+		/* That marks every VMA mergeable, so put back the opt-outs */
+		for (i = 0; i < args->vmas_n; i++) {
+			vma_entry = args->vmas + i;
+
+			if (!vma_entry_is(vma_entry, VMA_AREA_REGULAR) || (vma_entry->madv & (1UL << MADV_MERGEABLE)))
+				continue;
+
+			ret = sys_madvise(vma_entry->start, vma_entry_len(vma_entry), MADV_UNMERGEABLE);
+			if (ret) {
+				pr_err("madvise(%" PRIx64 ", MADV_UNMERGEABLE) failed with %ld\n", vma_entry->start, ret);
+				goto core_restore_end;
+			}
+		}
+	}
+
+	/*
 	 * Now when all VMAs are in their places time to set
 	 * up AIO rings.
 	 */
