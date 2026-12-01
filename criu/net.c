@@ -3052,8 +3052,7 @@ int net_set_ext(struct ns_id *ns)
 {
 	int fd, ret;
 
-	fd = inherit_fd_lookup_id(ns->ext_key);
-	if (fd < 0) {
+	if (!inherit_fd_lookup_id(ns->ext_key, &fd)) {
 		pr_err("Unable to find an external netns: %s\n", ns->ext_key);
 		return -1;
 	}

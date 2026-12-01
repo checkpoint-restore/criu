@@ -185,7 +185,7 @@ extern void inherit_fd_log(void);
 extern int inherit_fd_move_to_fdstore(void);
 
 extern int inherit_fd_take(char *id);
-extern int inherit_fd_lookup_id(char *id);
+extern bool inherit_fd_lookup_id(const char *id, int *fd);
 
 extern bool inherited_fd(struct file_desc *, int *fdp);
 
