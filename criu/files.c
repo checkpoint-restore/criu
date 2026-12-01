@@ -998,8 +998,10 @@ static bool task_fle(struct pstree_item *task, struct fdinfo_list_entry *fle)
 static int plant_fd(struct fdinfo_list_entry *fle, int fd)
 {
 	BUG_ON(fle->received);
+	if (reopen_fd_as(fle->fe->fd, fd))
+		return -1;
 	fle->received = 1;
-	return reopen_fd_as(fle->fe->fd, fd);
+	return 0;
 }
 
 static int recv_fd_from_peer(struct fdinfo_list_entry *fle)
@@ -1021,13 +1023,17 @@ static int recv_fd_from_peer(struct fdinfo_list_entry *fle)
 		pr_info("Further fle=%p, pid=%d\n", tmp, fle->pid);
 		if (!task_fle(current, tmp)) {
 			pr_err("Unexpected fle %p, pid=%d\n", tmp, vpid(current));
-			return -1;
+			goto err_close;
 		}
 		if (plant_fd(tmp, fd))
-			return -1;
+			goto err_close;
 	} while (tmp != fle);
 
 	return 0;
+
+err_close:
+	close(fd);
+	return -1;
 }
 
 static int send_fd_to_peer(int fd, struct fdinfo_list_entry *fle)
