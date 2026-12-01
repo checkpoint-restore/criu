@@ -113,6 +113,7 @@ void free_mappings(struct vm_area_list *vma_area_list)
 	list_for_each_entry_safe(vma_area, p, &vma_area_list->h, list) {
 		if (!vma_area->file_borrowed)
 			free(vma_area->vmst);
+		free(vma_area->e->anon_name);
 		free(vma_area);
 	}
 

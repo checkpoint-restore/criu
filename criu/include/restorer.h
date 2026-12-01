@@ -150,6 +150,16 @@ struct restore_vma_io {
 
 #define RIO_SIZE(niovs) (sizeof(struct restore_vma_io) + (niovs) * sizeof(struct iovec))
 
+/* ANON_VMA_NAME_MAX_LEN in the kernel, including the NUL */
+#define RST_VMA_NAME_LEN 80
+
+struct restore_vma_name {
+	unsigned long start;
+	unsigned long len;
+	bool shared;
+	char name[RST_VMA_NAME_LEN];
+};
+
 struct task_restore_args {
 	struct thread_restore_args *t; /* thread group leader */
 
@@ -161,6 +171,9 @@ struct task_restore_args {
 	int uffd;
 	bool thp_disabled;
 	int memory_merge; /* -1 to leave it alone */
+
+	struct restore_vma_name *vma_names;
+	unsigned int vma_names_n;
 
 	/* threads restoration */
 	int nr_threads;				 /* number of threads */
