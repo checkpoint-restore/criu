@@ -93,6 +93,7 @@
 #include "pidfd.h"
 
 #include "parasite-syscall.h"
+#include "prctl.h"
 #include "files-reg.h"
 #include <compel/plugins/std/syscall-codes.h>
 #include "compel/include/asm/syscall.h"
@@ -2711,6 +2712,15 @@ static int prepare_mm(pid_t pid, struct task_restore_args *args)
 	args->fd_exe_link = exe_fd;
 
 	args->thp_disabled = mm->has_thp_disabled && mm->thp_disabled;
+	args->mdwe = mm->has_mdwe ? mm->mdwe : 0;
+	if (args->mdwe && !kdat.has_mdwe) {
+		pr_err("The task has MDWE, but this kernel doesn't support it\n");
+		goto out;
+	}
+	if ((args->mdwe & PR_MDWE_NO_INHERIT) && !kdat.has_mdwe_no_inherit) {
+		pr_err("The task has MDWE with NO_INHERIT, but this kernel doesn't support it\n");
+		goto out;
+	}
 
 	ret = 0;
 out:

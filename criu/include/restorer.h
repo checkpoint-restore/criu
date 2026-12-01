@@ -160,6 +160,7 @@ struct task_restore_args {
 
 	int uffd;
 	bool thp_disabled;
+	unsigned int mdwe;
 
 	/* threads restoration */
 	int nr_threads;				 /* number of threads */
