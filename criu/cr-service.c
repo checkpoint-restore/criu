@@ -377,7 +377,7 @@ static int setup_logging_from_req(CriuOpts *req, bool output_changed_by_rpc_conf
 {
 	if (req->log_file && !output_changed_by_rpc_conf) {
 		if (strchr(req->log_file, '/')) {
-			pr_perror("No subdirs are allowed in log_file name");
+			pr_err("No subdirs are allowed in log_file name\n");
 			return -1;
 		}
 		SET_CHAR_OPTS(output, req->log_file);
