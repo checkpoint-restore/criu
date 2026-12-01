@@ -702,7 +702,7 @@ static int tty_restore_ctl_terminal(struct file_desc *d)
 
 	if (driver->type == TTY_TYPE__EXT_TTY) {
 		slave = -1;
-		if (!inherited_fd(&info->d, &slave) && slave < 0)
+		if (!inherited_fd(&info->d, &slave) || slave < 0)
 			return -1;
 		goto out;
 	}
@@ -1145,7 +1145,7 @@ static int open_ext_tty(struct tty_info *info)
 {
 	int fd = -1;
 
-	if (!inherited_fd(&info->d, &fd) && fd < 0)
+	if (!inherited_fd(&info->d, &fd) || fd < 0)
 		return -1;
 
 	if (restore_tty_params(fd, info)) {
