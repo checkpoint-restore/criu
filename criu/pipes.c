@@ -218,7 +218,6 @@ static int userns_reopen(void *_arg, int fd, pid_t pid)
 	ret = open(path, flags);
 	if (ret < 0)
 		pr_perror("Unable to reopen the pipe %s", path);
-	close(fd);
 
 	return ret;
 }
