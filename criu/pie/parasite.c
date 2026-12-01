@@ -295,6 +295,8 @@ static int dump_misc(struct parasite_dump_misc *args)
 	sys_umask(args->umask); /* never fails */
 	args->dumpable = sys_prctl(PR_GET_DUMPABLE, 0, 0, 0, 0);
 	args->thp_disabled = sys_prctl(PR_GET_THP_DISABLE, 0, 0, 0, 0);
+	/* Negative if the kernel has no per-process KSM, which means it isn't set */
+	args->memory_merge = sys_prctl(PR_GET_MEMORY_MERGE, 0, 0, 0, 0);
 
 	if (args->has_membarrier_get_registrations) {
 		ret = sys_membarrier(1 << MEMBARRIER_CMDBIT_GET_REGISTRATIONS, 0, 0);

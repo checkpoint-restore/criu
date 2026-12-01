@@ -2705,6 +2705,14 @@ static int prepare_mm(pid_t pid, struct task_restore_args *args)
 	args->fd_exe_link = exe_fd;
 
 	args->thp_disabled = mm->has_thp_disabled && mm->thp_disabled;
+	/* Set it either way, since criu itself may run with merge-any on */
+	args->memory_merge = -1;
+	if (mm->has_memory_merge) {
+		if (kdat.has_memory_merge)
+			args->memory_merge = mm->memory_merge;
+		else if (mm->memory_merge)
+			pr_warn("Per-process KSM needs 6.4+ with CONFIG_KSM, so it won't be restored\n");
+	}
 
 	ret = 0;
 out:
