@@ -1658,9 +1658,6 @@ int inherit_fd_move_to_fdstore(void)
 }
 
 /*
- * Look up the inherit fd list by a file identifier.
- */
-/*
  * Remove the inherit fd @id from the list and give it to the caller, which
  * becomes its only owner. Returns -1 if there is no such inherit fd. Must be
  * called before inherit_fd_move_to_fdstore().
@@ -1684,42 +1681,40 @@ int inherit_fd_take(char *id)
 	return -1;
 }
 
-int inherit_fd_lookup_id(char *id)
+/*
+ * With no output pointer, only check whether the key was configured.
+ */
+bool inherit_fd_lookup_id(const char *id, int *fd)
 {
-	int ret;
 	struct inherit_fd *inh;
 
-	ret = -1;
 	list_for_each_entry(inh, &opts.inherit_fds, inh_list) {
-		if (!strcmp(inh->inh_id, id)) {
-			ret = fdstore_get(inh->inh_fd_id);
-			pr_debug("Found id %s (fd %d) in inherit fd list\n", id, ret);
-			break;
+		if (strcmp(inh->inh_id, id))
+			continue;
+		if (fd) {
+			*fd = fdstore_get(inh->inh_fd_id);
+			if (*fd < 0)
+				return false;
+			pr_debug("Found id %s (fd %d) in inherit fd list\n", id, *fd);
 		}
+		return true;
 	}
-	return ret;
+	return false;
 }
 
-bool inherited_fd(struct file_desc *d, int *fd_p)
+bool inherited_fd(struct file_desc *d, int *fd)
 {
-	char buf[PATH_MAX], *id_str;
-	int i_fd;
+	char buf[PATH_MAX], *id;
 
 	if (!d->ops->name)
 		return false;
 
-	id_str = d->ops->name(d, buf, sizeof(buf));
-	i_fd = inherit_fd_lookup_id(id_str);
-	if (i_fd < 0)
+	id = d->ops->name(d, buf, sizeof(buf));
+	if (!id || !inherit_fd_lookup_id(id, fd))
 		return false;
 
-	if (fd_p == NULL)
-		return true;
-
-	*fd_p = i_fd;
-	pr_info("File %s will be restored from fd %d dumped "
-		"from inherit fd %d\n",
-		id_str, *fd_p, i_fd);
+	if (fd)
+		pr_info("File %s will be restored from fd %d\n", id, *fd);
 	return true;
 }
 

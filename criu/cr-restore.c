@@ -1168,8 +1168,7 @@ static inline int fork_with_pid(struct pstree_item *item)
 			return -1;
 		}
 
-		fd = inherit_fd_lookup_id(pid_ns->ext_key);
-		if (fd < 0) {
+		if (!inherit_fd_lookup_id(pid_ns->ext_key, &fd)) {
 			pr_err("Unable to find an external pidns: %s\n", pid_ns->ext_key);
 			return -1;
 		}
