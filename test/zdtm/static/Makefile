@@ -33,6 +33,8 @@ TST_NOFILE	:=				\
 		mprotect00			\
 		mce_kill			\
 		personality00			\
+		mdwe00				\
+		mdwe01				\
 		timers				\
 		timers01			\
 		timerfd				\
