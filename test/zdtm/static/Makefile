@@ -29,6 +29,7 @@ TST_NOFILE	:=				\
 		sse20				\
 		mprotect00			\
 		personality00			\
+		ksm00				\
 		timers				\
 		timers01			\
 		timerfd				\
