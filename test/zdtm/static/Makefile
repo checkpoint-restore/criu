@@ -72,6 +72,7 @@ TST_NOFILE	:=				\
 		pidfd_child			\
 		pidfd_kill			\
 		fd_from_pidfd			\
+		fdsize				\
 		pipe00				\
 		pipe01				\
 		pipe02				\
@@ -762,6 +763,7 @@ socket-tcp4v6-closing:	CFLAGS += -D ZDTM_IPV4V6
 memfd02-hugetlb:	CFLAGS += -D ZDTM_HUGETLB
 memfd05:		CFLAGS += -D ZDTM_MEMFD05
 memfd06:		LDLIBS += -pthread
+fdsize:			LDLIBS += -pthread
 
 sockets00-seqpacket:	CFLAGS += -D ZDTM_UNIX_SEQPACKET
 sockets01-seqpacket:	CFLAGS += -D ZDTM_UNIX_SEQPACKET
