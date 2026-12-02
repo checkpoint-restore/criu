@@ -433,10 +433,20 @@ struct socket_desc *lookup_socket_ino(unsigned int ino, int family)
 	pr_debug("Searching for socket %#x family %d\n", ino, family);
 
 	for (sd = sockets[ino % SK_HASH_SIZE]; sd; sd = sd->next) {
-		if (sd->ino == ino) {
-			BUG_ON(sd->family != family);
-			return sd;
+		if (sd->ino != ino)
+			continue;
+
+		/*
+		 * The family is not always derived from the socket
+		 * itself. E.g. socket VMAs are assumed to belong to
+		 * packet sockets, but TCP sockets can be mmap-ed too
+		 * (tcp_mmap() for TCP zero-copy receive).
+		 */
+		if (sd->family != family) {
+			pr_err("Socket %#x has family %d, but %d is expected\n", ino, sd->family, family);
+			return ERR_PTR(-EINVAL);
 		}
+		return sd;
 	}
 
 	return NULL;
