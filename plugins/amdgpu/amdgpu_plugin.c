@@ -111,15 +111,18 @@ static void free_e(CriuKfd *e)
 		if (e->bo_entries[i])
 			xfree(e->bo_entries[i]);
 	}
+	xfree(e->bo_entries);
 
 	for (int i = 0; i < e->n_device_entries; i++) {
 		if (e->device_entries[i]) {
 			for (int j = 0; j < e->device_entries[i]->n_iolinks; j++)
 				xfree(e->device_entries[i]->iolinks[j]);
 
+			xfree(e->device_entries[i]->iolinks);
 			xfree(e->device_entries[i]);
 		}
 	}
+	xfree(e->device_entries);
 	xfree(e);
 }
 
