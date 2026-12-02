@@ -168,6 +168,8 @@ int amdgpu_plugin_dmabuf_dump(int dmabuf_fd, int id)
 	ret = __amdgpu_plugin_dmabuf_dump(dmabuf_fd, id);
 	if (ret == -EAGAIN) {
 		struct dmabuf *b = xmalloc(sizeof(*b));
+		if (!b)
+			return -ENOMEM;
 		b->id = id;
 		b->dmabuf_fd = dmabuf_fd;
 		list_add(&b->node, &dmabuf_list);
