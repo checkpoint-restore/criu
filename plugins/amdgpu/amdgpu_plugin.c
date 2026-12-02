@@ -222,7 +222,6 @@ int topology_to_devinfo(struct tp_system *sys, struct device_maps *maps, KfdDevi
 
 		if (node->num_valid_iolinks) {
 			struct tp_iolink *iolink;
-			uint32_t iolink_index = 0;
 
 			devinfo->iolinks = xmalloc(sizeof(DevIolink *) * node->num_valid_iolinks);
 			if (!devinfo->iolinks)
@@ -230,6 +229,7 @@ int topology_to_devinfo(struct tp_system *sys, struct device_maps *maps, KfdDevi
 
 			list_for_each_entry(iolink, &node->iolinks, listm) {
 				bool link_to_present_node = false;
+				DevIolink *link;
 
 				if (!iolink->valid)
 					continue;
@@ -241,17 +241,15 @@ int topology_to_devinfo(struct tp_system *sys, struct device_maps *maps, KfdDevi
 				if (!link_to_present_node)
 					continue;
 
-				devinfo->iolinks[iolink_index] = xmalloc(sizeof(DevIolink));
-				if (!devinfo->iolinks[iolink_index])
+				link = xmalloc(sizeof(*link));
+				if (!link)
 					return -ENOMEM;
 
-				dev_iolink__init(devinfo->iolinks[iolink_index]);
-
-				devinfo->iolinks[iolink_index]->type = iolink->type;
-				devinfo->iolinks[iolink_index]->node_to_id = iolink->node_to_id;
-				iolink_index++;
+				dev_iolink__init(link);
+				link->type = iolink->type;
+				link->node_to_id = iolink->node_to_id;
+				devinfo->iolinks[devinfo->n_iolinks++] = link;
 			}
-			devinfo->n_iolinks = iolink_index;
 		}
 	}
 	return 0;
