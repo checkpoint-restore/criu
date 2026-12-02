@@ -70,6 +70,7 @@ struct dmp_info {
 	 * entry means there was no LSM profile for this thread.
 	 */
 	struct thread_lsm **thread_lsms;
+	uint32_t fdsize;
 };
 
 static inline struct dmp_info *dmpi(const struct pstree_item *i)

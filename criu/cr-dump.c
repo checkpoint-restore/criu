@@ -792,6 +792,11 @@ static int dump_task_core_all(struct parasite_ctl *ctl, struct pstree_item *item
 	core->tc->task_state = item->pid->state;
 	core->tc->exit_code = 0;
 
+	if (dmpi(item)->fdsize) {
+		core->tc->has_fdsize = true;
+		core->tc->fdsize = dmpi(item)->fdsize;
+	}
+
 	core->thread_core->creds->lsm_profile = dmpi(item)->thread_lsms[0]->profile;
 	core->thread_core->creds->lsm_sockcreate = dmpi(item)->thread_lsms[0]->sockcreate;
 

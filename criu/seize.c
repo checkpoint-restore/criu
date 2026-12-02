@@ -754,6 +754,7 @@ static int collect_children(struct pstree_item *item)
 		c->pid->real = pid;
 		c->parent = item;
 		c->pid->state = ret;
+		dmpi(c)->fdsize = creds.fdsize;
 		list_add_tail(&c->sibling, &item->children);
 
 		ret = seccomp_collect_entry(pid, creds.s.seccomp_mode);
@@ -943,6 +944,13 @@ static int collect_threads(struct pstree_item *item)
 		item->threads[item->nr_threads].ns[0].virt = t_creds.s.vpid;
 		item->threads[item->nr_threads].item = NULL;
 		item->nr_threads++;
+
+		/*
+		 * Threads share the fdtable, which could grow while they were
+		 * still running. Keep the largest FDSize seen.
+		 */
+		if (t_creds.fdsize > dmpi(item)->fdsize)
+			dmpi(item)->fdsize = t_creds.fdsize;
 
 		if (ret == TASK_DEAD) {
 			pr_err("Zombie thread not supported\n");
@@ -1149,6 +1157,7 @@ int collect_pstree(void)
 
 	pr_info("Seized task %d, state %d\n", pid, ret);
 	root_item->pid->state = ret;
+	dmpi(root_item)->fdsize = creds.fdsize;
 
 	ret = seccomp_collect_entry(pid, creds.s.seccomp_mode);
 	if (ret < 0)

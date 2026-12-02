@@ -1125,11 +1125,12 @@ int parse_pid_status(pid_t pid, struct seize_task_status *ss, void *data)
 	cr->s.shdpnd = 0;
 	cr->s.sigblk = 0;
 	cr->s.seccomp_mode = SECCOMP_MODE_DISABLED;
+	cr->fdsize = 0;
 
 	if (bfdopenr(&f))
 		return -1;
 
-	while (done < 14) {
+	while (done < 15) {
 		str = breadline(&f);
 		if (str == NULL)
 			break;
@@ -1176,6 +1177,16 @@ int parse_pid_status(pid_t pid, struct seize_task_status *ss, void *data)
 		if (!strncmp(str, "Gid:", 4)) {
 			if (ids_parse(str + 5, cr->gids))
 				goto err_parse;
+
+			done++;
+			continue;
+		}
+
+		if (!strncmp(str, "FDSize:", 7)) {
+			if (sscanf(str + 7, "%u", &cr->fdsize) != 1) {
+				pr_err("Unable to parse: %s\n", str);
+				goto err_parse;
+			}
 
 			done++;
 			continue;
@@ -1263,7 +1274,7 @@ int parse_pid_status(pid_t pid, struct seize_task_status *ss, void *data)
 	}
 
 	/* seccomp and nspids are optional */
-	expected_done = (parsed_seccomp ? 13 : 12);
+	expected_done = (parsed_seccomp ? 14 : 13);
 	if (kdat.has_nspid)
 		expected_done++;
 	if (done == expected_done)

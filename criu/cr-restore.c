@@ -1128,6 +1128,9 @@ static inline int fork_with_pid(struct pstree_item *item)
 		if (ca.core->tc->has_stop_signo)
 			item->pid->stop_signo = ca.core->tc->stop_signo;
 
+		if (ca.core->tc->has_fdsize)
+			rsti(item)->fdsize = ca.core->tc->fdsize;
+
 		if (item->pid->state != TASK_DEAD && !task_alive(item)) {
 			pr_err("Unknown task state %d\n", item->pid->state);
 			return -1;
@@ -1656,6 +1659,10 @@ static int __restore_task_with_children(void *_arg)
 
 	if (setup_newborn_fds(current))
 		goto err;
+
+	/* CLONE_FILES tasks share the table of their parent, which owns it. */
+	if (task_alive(current) && !(rsti(current)->clone_flags & CLONE_FILES))
+		restore_fdsize(current);
 
 	if (restore_task_mnt_ns(current))
 		goto err;
