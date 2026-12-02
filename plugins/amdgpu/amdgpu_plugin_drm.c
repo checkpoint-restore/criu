@@ -122,10 +122,17 @@ static int allocate_vm_entries(DrmBoEntry *e, int num_vms)
 static void free_e(CriuRenderNode *e)
 {
 	for (int i = 0; i < e->n_bo_entries; i++) {
-		if (e->bo_entries[i])
+		if (e->bo_entries[i]) {
+			if (e->bo_entries[i]->vm_entries) {
+				for (int j = 0; j < e->bo_entries[i]->n_vm_entries; j++)
+					xfree(e->bo_entries[i]->vm_entries[j]);
+			}
+			xfree(e->bo_entries[i]->vm_entries);
 			xfree(e->bo_entries[i]);
+		}
 	}
 
+	xfree(e->bo_entries);
 	xfree(e);
 }
 
@@ -161,6 +168,7 @@ static int restore_bo_contents_drm(int drm_render_minor, CriuRenderNode *rd, int
 	size_t image_size = 0, max_bo_size = 0, buffer_size;
 	struct amdgpu_gpu_info gpu_info = { 0 };
 	amdgpu_device_handle h_dev;
+	bool libdrm_initialized = false;
 	uint64_t max_copy_size;
 	uint32_t major, minor;
 	void *buffer = NULL;
@@ -173,6 +181,7 @@ static int restore_bo_contents_drm(int drm_render_minor, CriuRenderNode *rd, int
 		pr_err("failed to initialize device - %s\n", strerror(-ret));
 		goto exit;
 	}
+	libdrm_initialized = true;
 
 	ret = amdgpu_query_gpu_info(h_dev, &gpu_info);
 	if (ret) {
@@ -234,7 +243,8 @@ exit:
 
 	xfree(buffer);
 
-	amdgpu_device_deinitialize(h_dev);
+	if (libdrm_initialized)
+		amdgpu_device_deinitialize(h_dev);
 	return ret;
 }
 
