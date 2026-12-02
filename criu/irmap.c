@@ -125,7 +125,7 @@ static int irmap_update_stat(struct irmap *i)
  */
 static int irmap_update_dir(struct irmap *t)
 {
-	int fd, nr = 0, mntns_root;
+	int fd, nr = 0, alloc_nr = 0, mntns_root, i;
 	DIR *dfd;
 	struct dirent *de;
 
@@ -167,6 +167,7 @@ static int irmap_update_dir(struct irmap *t)
 		k->path = xsprintf("%s/%s", t->path, de->d_name);
 		if (!k->path)
 			goto out_err;
+		alloc_nr = nr;
 	}
 
 	if (errno) {
@@ -179,7 +180,10 @@ static int irmap_update_dir(struct irmap *t)
 	return 0;
 
 out_err:
+	for (i = 0; i < alloc_nr; i++)
+		xfree(t->kids[i].path);
 	xfree(t->kids);
+	t->kids = NULL;
 	closedir(dfd);
 	return -1;
 }
@@ -406,7 +410,7 @@ static int irmap_cache_one(IrmapCacheEntry *ie)
 	ic->dev = ie->dev;
 	ic->ino = ie->inode;
 	ic->path = xstrdup(ie->path);
-	if (!ie->path) {
+	if (!ic->path) {
 		xfree(ic);
 		return -1;
 	}
@@ -476,10 +480,9 @@ int irmap_load_cache(void)
 			break;
 
 		ret = irmap_cache_one(ic);
+		irmap_cache_entry__free_unpacked(ic, NULL);
 		if (ret < 0)
 			break;
-
-		irmap_cache_entry__free_unpacked(ic, NULL);
 	}
 
 	close_image(img);
