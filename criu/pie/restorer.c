@@ -482,6 +482,22 @@ static int restore_dumpable_flag(MmEntry *mme)
 	return 0;
 }
 
+static int restore_mdwe_flag(MmEntry *mme)
+{
+	int ret;
+
+	if (!mme->has_mdwe || !mme->mdwe)
+		return 0;
+
+	ret = sys_prctl(PR_SET_MDWE, (unsigned long)mme->mdwe, 0, 0, 0);
+	if (ret) {
+		pr_err("Unable to set PR_SET_MDWE(%#" PRIx64 "): %d\n", mme->mdwe, ret);
+		return -1;
+	}
+
+	return 0;
+}
+
 static void restore_sched_info(struct rst_sched_param *p)
 {
 	struct sched_param param;
@@ -2986,6 +3002,7 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	 */
 	ret = restore_creds(args->t->creds_args, args->proc_fd, args->lsm_type, args->uid);
 	ret = ret || restore_dumpable_flag(&args->mm);
+	ret = ret || restore_mdwe_flag(&args->mm);
 	ret = ret || restore_pdeath_sig(args->t);
 	ret = ret || restore_timerslack(args->t);
 	ret = ret || restore_child_subreaper(args->child_subreaper);

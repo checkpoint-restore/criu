@@ -309,6 +309,16 @@ static int dump_misc(struct parasite_dump_misc *args)
 			return ret;
 	}
 
+	ret = sys_prctl(PR_GET_MDWE, 0, 0, 0, 0);
+	if (ret >= 0) {
+		args->mdwe = ret;
+	} else if (ret == -EINVAL) {
+		args->mdwe = 0;
+	} else {
+		pr_err("PR_GET_MDWE failed (%d)\n", ret);
+		return -1;
+	}
+
 	ret = sys_prctl(PR_GET_CHILD_SUBREAPER, (unsigned long)&args->child_subreaper, 0, 0, 0);
 	if (ret)
 		pr_err("PR_GET_CHILD_SUBREAPER failed (%d)\n", ret);
