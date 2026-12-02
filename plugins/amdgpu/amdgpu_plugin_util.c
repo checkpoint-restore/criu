@@ -58,8 +58,10 @@ int record_dumped_fd(int fd, bool is_drm)
 	if (newfd < 0)
 		return newfd;
 	struct dumped_fd *st = malloc(sizeof(struct dumped_fd));
-	if (!st)
+	if (!st) {
+		close(newfd);
 		return -1;
+	}
 	st->fd = newfd;
 	st->is_drm = is_drm;
 	list_add(&st->l, &dumped_fds);
