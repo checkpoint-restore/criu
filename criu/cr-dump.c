@@ -429,6 +429,13 @@ static int dump_pid_misc(pid_t pid, TaskCoreEntry *tc)
 	else
 		tc->has_oom_score_adj = true;
 
+	if (kdat.has_coredump_filter) {
+		ret = parse_pid_coredump_filter(pid, &tc->coredump_filter);
+		if (ret < 0)
+			return ret;
+		tc->has_coredump_filter = ret == 0;
+	}
+
 	return 0;
 }
 
