@@ -365,3 +365,51 @@ int clone_service_fd(struct pstree_item *me)
 
 	return 0;
 }
+
+/*
+ * Pre-expand the task's kernel fdtable to its checkpointed FDSize.
+ *
+ * This is called by the owner of the fdtable before it forks children and
+ * before the restorer creates threads, so the table isn't shared yet
+ * (files->count == 1) and expand_fdtable() doesn't call synchronize_rcu().
+ * CLONE_FILES children then share the expanded table. Other children don't
+ * inherit it: dup_fd() sizes a new table by the highest open fd, and the
+ * temporary fd is closed right away.
+ */
+void restore_fdsize(struct pstree_item *me)
+{
+	u32 fdsize = rsti(me)->fdsize;
+	int src_fd, target_fd, tmp_fd;
+
+	if (!fdsize || service_fd_rlim_cur <= 0)
+		return;
+
+	if (fdsize > (u32)service_fd_rlim_cur) {
+		pr_warn("Clamping saved FDSize %u to CRIU's RLIMIT_NOFILE (%d)\n",
+			fdsize, service_fd_rlim_cur);
+		fdsize = (u32)service_fd_rlim_cur;
+	}
+
+	target_fd = (int)fdsize - 1;
+	/*
+	 * Service FDs sit just below service_fd_base, so the fdtable already
+	 * covers at least service_fd_base entries. Expanding only above
+	 * service_fd_base also keeps target_fd clear of all service FDs.
+	 */
+	if (target_fd < service_fd_base)
+		return;
+
+	src_fd = get_service_fd(CR_PROC_FD_OFF);
+	if (src_fd < 0)
+		src_fd = get_service_fd(PROC_FD_OFF);
+	if (src_fd < 0)
+		return;
+
+	tmp_fd = fcntl(src_fd, F_DUPFD_CLOEXEC, target_fd);
+	if (tmp_fd < 0) {
+		pr_pwarn("Failed to pre-expand FDSize to %u (target fd %d)", fdsize, target_fd);
+		return;
+	}
+
+	close(tmp_fd);
+}

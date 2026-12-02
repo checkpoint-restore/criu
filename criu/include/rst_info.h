@@ -53,6 +53,7 @@ struct rst_info {
 
 	int service_fd_id;
 	struct fdt *fdt;
+	u32 fdsize;
 
 	struct vm_area_list vmas;
 	MmEntry *mm;
