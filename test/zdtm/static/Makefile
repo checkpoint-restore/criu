@@ -34,6 +34,7 @@ TST_NOFILE	:=				\
 		timerfd				\
 		timerfd_abs_disarmed		\
 		timerslack_ns			\
+		mdwe00				\
 		unbound_sock			\
 		sched_prio00			\
 		sched_policy00			\
