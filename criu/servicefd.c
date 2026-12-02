@@ -215,29 +215,31 @@ void __close_service_fd(enum sfd_type type)
 	clear_bit(type, sfd_map);
 }
 
-static int move_service_fd(struct pstree_item *me, int type, int new_id, int new_base)
+/*
+ * Duplicate service fd @old of @type to its slot for @new_base and @new_id.
+ * The old descriptor is left open: clone_service_fd() closes the old set only
+ * after every service fd has been moved.
+ */
+static int move_service_fd(int type, int old, int new_id, int new_base)
 {
-	int old = get_service_fd(type);
-	int new = new_base - type - SERVICE_FD_MAX *new_id;
-	int ret;
+	int new = new_base - type - SERVICE_FD_MAX * new_id;
 
-	if (old < 0)
-		return 0;
-
-	if (!test_bit(type, sfd_map))
-		ret = fcntl(old, F_DUPFD, new);
-	else
-		ret = dup2(old, new);
-	if (ret == -1) {
+	if (dup2(old, new) == -1) {
 		pr_perror("%s unable to clone %d->%d", sfd_type_name(type), old, new);
 		return -1;
-	} else if (ret != new) {
-		pr_err("%s busy target %d -> %d\n", sfd_type_name(type), old, new);
-		return -1;
-	} else if (!(rsti(me)->clone_flags & CLONE_FILES))
-		close(old);
+	}
 
 	return 0;
+}
+
+static bool is_old_service_fd(const int *old_fds, int fd)
+{
+	int i;
+
+	for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++)
+		if (old_fds[i] == fd)
+			return true;
+	return false;
 }
 
 static int choose_service_fd_base(struct pstree_item *me)
@@ -290,7 +292,9 @@ static int choose_service_fd_base(struct pstree_item *me)
 
 int clone_service_fd(struct pstree_item *me)
 {
-	int id, new_base, i, ret = -1;
+	int old_fds[SERVICE_FD_MAX], new_fd;
+	bool moved[SERVICE_FD_MAX] = {};
+	int id, new_base, i, step, ret = 0;
 
 	new_base = choose_service_fd_base(me);
 	id = rsti(me)->service_fd_id;
@@ -298,20 +302,66 @@ int clone_service_fd(struct pstree_item *me)
 	if (new_base == -1)
 		return -1;
 
+	/*
+	 * All service fds are at fixed offsets from the base, so the log fd
+	 * tells where the whole set is. If it's already in place, so is
+	 * everything else.
+	 */
 	if (get_service_fd(LOG_FD_OFF) == new_base - LOG_FD_OFF - SERVICE_FD_MAX * id)
 		return 0;
 
-	/* Dup sfds in memmove() style: they may overlap */
-	if (get_service_fd(LOG_FD_OFF) < new_base - LOG_FD_OFF - SERVICE_FD_MAX * id)
-		for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++)
-			move_service_fd(me, i, id, new_base);
-	else
-		for (i = SERVICE_FD_MAX - 1; i > SERVICE_FD_MIN; i--)
-			move_service_fd(me, i, id, new_base);
+	for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++)
+		old_fds[i] = get_service_fd(i);
+
+	/*
+	 * Dup sfds in memmove() style: they may overlap. LOG_FD_OFF is the
+	 * highest fd of the set. If the set moves up, start from it (lowest
+	 * type first); otherwise start from the lowest fd. This way no old fd
+	 * is overwritten before it has been copied.
+	 */
+	if (old_fds[LOG_FD_OFF] < new_base - LOG_FD_OFF - SERVICE_FD_MAX * id) {
+		i = SERVICE_FD_MIN + 1;
+		step = 1;
+	} else {
+		i = SERVICE_FD_MAX - 1;
+		step = -1;
+	}
+	for (; i > SERVICE_FD_MIN && i < SERVICE_FD_MAX; i += step) {
+		if (old_fds[i] < 0)
+			continue;
+		ret = move_service_fd(i, old_fds[i], id, new_base);
+		if (ret)
+			break;
+		moved[i] = true;
+	}
+
+	if (ret) {
+		/*
+		 * Keep the old set, so that the log fd and the other service
+		 * fds stay usable for error reporting. Close the copies that
+		 * don't reuse an old service fd number.
+		 */
+		for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++) {
+			if (!moved[i])
+				continue;
+			new_fd = new_base - i - SERVICE_FD_MAX * id;
+			if (!is_old_service_fd(old_fds, new_fd))
+				close(new_fd);
+		}
+		return -1;
+	}
 
 	service_fd_base = new_base;
 	service_fd_id = id;
-	ret = 0;
 
-	return ret;
+	if (rsti(me)->clone_flags & CLONE_FILES)
+		return 0;
+
+	/* Close the old set, except numbers reused by the new one. */
+	for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++) {
+		if (old_fds[i] >= 0 && !is_any_service_fd(old_fds[i]))
+			close(old_fds[i]);
+	}
+
+	return 0;
 }
