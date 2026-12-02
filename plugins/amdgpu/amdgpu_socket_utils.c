@@ -171,11 +171,14 @@ int init_parallel_restore_cmd(int num, int id, int gpu_num, parallel_restore_cmd
 		return -ENOMEM;
 	restore_cmd->fds_write = xzalloc(num * sizeof(int));
 	if (!restore_cmd->fds_write)
-		return -ENOMEM;
+		goto err;
 	restore_cmd->entries = xzalloc(num * sizeof(parallel_restore_entry));
 	if (!restore_cmd->entries)
-		return -ENOMEM;
+		goto err;
 	return 0;
+err:
+	free_parallel_restore_cmd(restore_cmd);
+	return -ENOMEM;
 }
 
 void free_parallel_restore_cmd(parallel_restore_cmd *restore_cmd)
@@ -199,11 +202,14 @@ static int init_parallel_restore_cmd_by_head(parallel_restore_cmd *restore_cmd)
 		return -ENOMEM;
 	restore_cmd->fds_write = xzalloc(restore_cmd->cmd_head.fd_write_num * sizeof(int));
 	if (!restore_cmd->fds_write)
-		return -ENOMEM;
+		goto err;
 	restore_cmd->entries = xzalloc(restore_cmd->cmd_head.entry_num * sizeof(parallel_restore_entry));
 	if (!restore_cmd->entries)
-		return -ENOMEM;
+		goto err;
 	return 0;
+err:
+	free_parallel_restore_cmd(restore_cmd);
+	return -ENOMEM;
 }
 
 static int check_quit_cmd(parallel_restore_cmd *restore_cmd)
@@ -318,7 +324,8 @@ int close_parallel_restore_server(void)
 	memset(&cmd_head, 0, sizeof(parallel_restore_cmd_head));
 	if (send(sock_fd, &cmd_head, sizeof(parallel_restore_cmd_head), 0) < 0) {
 		pr_perror("Send parallel restore command head fail");
-		return -1;
+		ret = -1;
+		goto err;
 	}
 
 err:
