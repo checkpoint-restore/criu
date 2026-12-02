@@ -122,10 +122,16 @@ static int allocate_vm_entries(DrmBoEntry *e, int num_vms)
 static void free_e(CriuRenderNode *e)
 {
 	for (int i = 0; i < e->n_bo_entries; i++) {
-		if (e->bo_entries[i])
+		if (e->bo_entries[i]) {
+			for (int j = 0; j < e->bo_entries[i]->n_vm_entries; j++)
+				xfree(e->bo_entries[i]->vm_entries[j]);
+
+			xfree(e->bo_entries[i]->vm_entries);
 			xfree(e->bo_entries[i]);
+		}
 	}
 
+	xfree(e->bo_entries);
 	xfree(e);
 }
 
