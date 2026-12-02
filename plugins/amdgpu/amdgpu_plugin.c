@@ -1726,7 +1726,6 @@ static int restore_bo_data(int id, struct kfd_criu_bo_bucket *bo_buckets, CriuKf
 {
 	struct thread_data *thread_datas = NULL;
 	int thread_i, ret = 0;
-	uint64_t offset = 0;
 
 	for (int i = 0; i < e->num_of_bos; i++) {
 		struct kfd_criu_bo_bucket *bo_bucket = &bo_buckets[i];
@@ -1766,6 +1765,7 @@ static int restore_bo_data(int id, struct kfd_criu_bo_bucket *bo_buckets, CriuKf
 		for (int i = 0; i < e->num_of_gpus + e->num_of_cpus; i++) {
 			uint32_t target_gpu_id;
 			struct tp_node *dev;
+			uint64_t offset = 0;
 
 			if (!e->device_entries[i]->gpu_id)
 				continue;
