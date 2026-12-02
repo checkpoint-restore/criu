@@ -115,6 +115,7 @@ int amdgpu_plugin_dmabuf_restore(int id)
 	buf = xmalloc(img_size);
 	if (!buf) {
 		pr_perror("Failed to allocate memory");
+		close(img_fd);
 		return -ENOMEM;
 	}
 
