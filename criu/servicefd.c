@@ -233,6 +233,7 @@ static int move_service_fd(struct pstree_item *me, int type, int new_id, int new
 		return -1;
 	} else if (ret != new) {
 		pr_err("%s busy target %d -> %d\n", sfd_type_name(type), old, new);
+		close(ret);
 		return -1;
 	} else if (!(rsti(me)->clone_flags & CLONE_FILES))
 		close(old);
@@ -290,7 +291,7 @@ static int choose_service_fd_base(struct pstree_item *me)
 
 int clone_service_fd(struct pstree_item *me)
 {
-	int id, new_base, i, ret = -1;
+	int id, new_base, i;
 
 	new_base = choose_service_fd_base(me);
 	id = rsti(me)->service_fd_id;
@@ -302,16 +303,20 @@ int clone_service_fd(struct pstree_item *me)
 		return 0;
 
 	/* Dup sfds in memmove() style: they may overlap */
-	if (get_service_fd(LOG_FD_OFF) < new_base - LOG_FD_OFF - SERVICE_FD_MAX * id)
-		for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++)
-			move_service_fd(me, i, id, new_base);
-	else
-		for (i = SERVICE_FD_MAX - 1; i > SERVICE_FD_MIN; i--)
-			move_service_fd(me, i, id, new_base);
+	if (get_service_fd(LOG_FD_OFF) < new_base - LOG_FD_OFF - SERVICE_FD_MAX * id) {
+		for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++) {
+			if (move_service_fd(me, i, id, new_base))
+				return -1;
+		}
+	} else {
+		for (i = SERVICE_FD_MAX - 1; i > SERVICE_FD_MIN; i--) {
+			if (move_service_fd(me, i, id, new_base))
+				return -1;
+		}
+	}
 
 	service_fd_base = new_base;
 	service_fd_id = id;
-	ret = 0;
 
-	return ret;
+	return 0;
 }
