@@ -597,6 +597,10 @@ int restore_socket_opts(int sk, SkOptsEntry *soe)
 		pr_debug("\tset keepalive for socket\n");
 		ret |= restore_opt(sk, SOL_SOCKET, SO_KEEPALIVE, &val);
 	}
+	if (soe->has_so_timestamp && soe->so_timestamp) {
+		pr_debug("\tset timestamp for socket\n");
+		ret |= restore_opt(sk, SOL_SOCKET, SO_TIMESTAMP, &val);
+	}
 
 	/*
 	 * Restoring TCP socket options in SkOptsEntry is
@@ -713,6 +717,10 @@ int dump_socket_opts(int sk, int family, SkOptsEntry *soe)
 	ret |= dump_opt(sk, SOL_SOCKET, SO_KEEPALIVE, &val);
 	soe->has_so_keepalive = true;
 	soe->so_keepalive = val ? true : false;
+
+	ret |= dump_opt(sk, SOL_SOCKET, SO_TIMESTAMP, &val);
+	soe->has_so_timestamp = true;
+	soe->so_timestamp = val ? true : false;
 
 	ret |= dump_opt(sk, SOL_SOCKET, SO_OOBINLINE, &val);
 	soe->has_so_oobinline = true;
