@@ -299,6 +299,7 @@ int criu_local_init_opts(criu_opts **o)
 
 	opts->rpc = rpc;
 	opts->notify = NULL;
+	opts->swrk_pid = -1;
 
 	opts->service_comm = CRIU_COMM_BIN;
 	opts->service_binary = strdup(CR_DEFAULT_SERVICE_BIN);
@@ -1642,10 +1643,32 @@ static int send_notify_ack(int socket_fd, int ret)
 	return ret ?: send_ret;
 }
 
-static void swrk_wait(criu_opts *opts)
+static int swrk_wait(criu_opts *opts, int ret)
 {
-	if (opts->service_comm == CRIU_COMM_BIN)
-		waitpid(opts->swrk_pid, NULL, 0);
+	int pid = opts->swrk_pid;
+
+	if (pid <= 0)
+		return ret;
+
+	opts->swrk_pid = -1;
+
+	while (waitpid(pid, NULL, 0) < 0) {
+		int err = errno;
+
+		if (err == EINTR)
+			continue;
+		/* The caller ignores SIGCHLD or has already reaped the worker */
+		if (err == ECHILD)
+			break;
+		perror("Can't wait for criu swrk");
+		if (ret >= 0) {
+			ret = -err;
+			saved_errno = err;
+		}
+		break;
+	}
+
+	return ret;
 }
 
 static int swrk_connect(criu_opts *opts, bool d)
@@ -1704,6 +1727,9 @@ static int swrk_connect(criu_opts *opts, bool d)
 	}
 
 	close(sks[1]);
+
+	if (!d)
+		opts->swrk_pid = pid;
 
 	if (read(sks[0], &pid, sizeof(pid)) != sizeof(pid)) {
 		perror("Can't read swrk pid");
@@ -1850,7 +1876,7 @@ exit:
 	if (resp)
 		criu_resp__free_unpacked(resp, NULL);
 
-	swrk_wait(opts);
+	ret = swrk_wait(opts, ret);
 
 	errno = saved_errno;
 
@@ -1889,7 +1915,7 @@ exit:
 	if (resp)
 		criu_resp__free_unpacked(resp, NULL);
 
-	swrk_wait(opts);
+	ret = swrk_wait(opts, ret);
 
 	errno = saved_errno;
 
@@ -1975,7 +2001,7 @@ exit:
 	if (resp)
 		criu_resp__free_unpacked(resp, NULL);
 
-	swrk_wait(opts);
+	ret = swrk_wait(opts, ret);
 
 	errno = saved_errno;
 
@@ -2011,7 +2037,7 @@ exit:
 	if (resp)
 		criu_resp__free_unpacked(resp, NULL);
 
-	swrk_wait(opts);
+	ret = swrk_wait(opts, ret);
 
 	errno = saved_errno;
 
@@ -2056,8 +2082,13 @@ int criu_local_restore_child(criu_opts *opts)
 		opts->service_address = saved_comm_data;
 	}
 
-	if (sk < 0)
+	if (sk < 0) {
+		int err = errno;
+
+		swrk_wait(opts, -1);
+		errno = err;
 		return -1;
+	}
 
 	saved_errno = 0;
 
@@ -2068,15 +2099,19 @@ int criu_local_restore_child(criu_opts *opts)
 	req.opts->rst_sibling = true;
 
 	ret = send_req_and_recv_resp_sk(sk, opts, &req, &resp);
+	if (ret)
+		goto exit;
 
-	swrk_wait(opts);
+	ret = resp->success ? resp->restore->pid : -EBADE;
 
-	if (!ret) {
-		ret = resp->success ? resp->restore->pid : -EBADE;
+exit:
+	if (resp)
 		criu_resp__free_unpacked(resp, NULL);
-	}
 
 	close(sk);
+
+	ret = swrk_wait(opts, ret);
+
 	errno = saved_errno;
 	return ret;
 }
@@ -2119,7 +2154,7 @@ exit:
 	if (resp)
 		criu_resp__free_unpacked(resp, NULL);
 
-	swrk_wait(opts);
+	ret = swrk_wait(opts, ret);
 
 	errno = saved_errno;
 
@@ -2324,7 +2359,7 @@ exit:
 	if (resp)
 		criu_resp__free_unpacked(resp, NULL);
 
-	swrk_wait(opts);
+	ret = swrk_wait(opts, ret);
 
 	errno = saved_errno;
 
