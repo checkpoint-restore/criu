@@ -27,6 +27,7 @@ int main(int argc, char **argv)
 		OPT(SO_DONTROUTE),
 		OPT(SO_NO_CHECK),
 		OPT(SO_OOBINLINE),
+		OPT(SO_TIMESTAMP),
 	};
 	static const int NOPTS = sizeof(vname) / sizeof(*vname);
 	#undef OPT
