@@ -2284,7 +2284,6 @@ static int do_bind_mount(struct mount_info *mi)
 {
 	char mnt_fd_path[PSFDS];
 	char *root, *cut_root, rpath[PATH_MAX];
-	unsigned long mflags;
 	int exit_code = -1, mp_len;
 	bool shared = false;
 	bool master = false;
@@ -2398,12 +2397,8 @@ do_bind:
 		goto err;
 	}
 
-	mflags = mi->flags & (~MS_PROPAGATE);
-	if (!mi->bind || mflags != (mi->bind->flags & (~MS_PROPAGATE)))
-		if (mount(NULL, service_mountpoint(mi), NULL, MS_BIND | MS_REMOUNT | mflags, NULL)) {
-			pr_perror("Can't re-mount at %s", service_mountpoint(mi));
-			goto err;
-		}
+	if (remount_bind_mount(mi, service_mountpoint(mi)))
+		goto err;
 
 	if (unlikely(mi->deleted)) {
 		if (S_ISDIR(st.st_mode)) {
@@ -2585,10 +2580,8 @@ static int do_mount_root(struct mount_info *mi)
 	if (restore_shared_options(mi, !mi->shared_id && !mi->master_id, mi->shared_id, mi->master_id))
 		return -1;
 
-	if (mflags && mount(NULL, service_mountpoint(mi), NULL, MS_REMOUNT | MS_BIND | mflags, NULL)) {
-		pr_perror("Unable to apply root mount options");
+	if (mflags && remount_mnt_flags(mi, service_mountpoint(mi), mflags))
 		return -1;
-	}
 
 	return fetch_rt_stat(mi, service_mountpoint(mi));
 }
@@ -3953,8 +3946,7 @@ static int ns_remount_writable(void *arg)
 		return 1;
 	pr_debug("Switched to mntns %u:%u\n", ns->id, ns->kid);
 
-	if (mount(NULL, mi->ns_mountpoint, NULL, MS_REMOUNT | MS_BIND | (mi->flags & ~(MS_PROPAGATE | MS_RDONLY)),
-		  NULL) == -1) {
+	if (remount_mnt_flags(mi, mi->ns_mountpoint, mi->flags & ~(MS_PROPAGATE | MS_RDONLY)) == -1) {
 		pr_perror("Failed to remount %d:%s writable", mi->mnt_id, mi->ns_mountpoint);
 		return 1;
 	}
@@ -3989,8 +3981,7 @@ int try_remount_writable(struct mount_info *mi, bool ns)
 
 		pr_info("Remount %d:%s writable\n", mi->mnt_id, service_mountpoint(mi));
 		if (!ns) {
-			if (mount(NULL, service_mountpoint(mi), NULL,
-				  MS_REMOUNT | MS_BIND | (mi->flags & ~(MS_PROPAGATE | MS_RDONLY)), NULL) == -1) {
+			if (remount_mnt_flags(mi, service_mountpoint(mi), mi->flags & ~(MS_PROPAGATE | MS_RDONLY)) == -1) {
 				pr_perror("Failed to remount %d:%s writable", mi->mnt_id, service_mountpoint(mi));
 				return -1;
 			}
@@ -4029,7 +4020,7 @@ static int __remount_readonly_mounts(struct ns_id *ns)
 		}
 
 		pr_info("Remount %d:%s back to readonly\n", mi->mnt_id, mi->ns_mountpoint);
-		if (mount(NULL, mi->ns_mountpoint, NULL, MS_REMOUNT | MS_BIND | (mi->flags & ~MS_PROPAGATE), NULL)) {
+		if (remount_mnt_flags(mi, mi->ns_mountpoint, mi->flags & ~MS_PROPAGATE)) {
 			pr_perror("Failed to restore %d:%s mount flags %x", mi->mnt_id, mi->ns_mountpoint, mi->flags);
 			return -1;
 		}
