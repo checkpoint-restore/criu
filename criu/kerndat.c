@@ -1771,6 +1771,56 @@ static int kerndat_has_timer_cr_ids(void)
 	return 0;
 }
 
+static int kerndat_has_memory_merge(void)
+{
+	if (prctl(PR_GET_MEMORY_MERGE, 0, 0, 0, 0) < 0) {
+		if (errno != EINVAL) {
+			pr_perror("PR_GET_MEMORY_MERGE failed");
+			return -1;
+		}
+		pr_debug("Per-process KSM isn't supported\n");
+		return 0;
+	}
+
+	kdat.has_memory_merge = true;
+	return 0;
+}
+
+static int try_anon_vma_name(int flags, bool *res)
+{
+	void *addr;
+	int ret = 0;
+
+	addr = mmap(NULL, PAGE_SIZE, PROT_READ | PROT_WRITE, flags | MAP_ANONYMOUS, -1, 0);
+	if (addr == MAP_FAILED) {
+		pr_perror("Can't map a page to check anon VMA names");
+		return -1;
+	}
+
+	/* EBADF is from kernels that can't name shared anon memory (before 6.2) */
+	if (prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, (unsigned long)addr, PAGE_SIZE, (unsigned long)"criu"))
+		*res = false;
+	else
+		*res = true;
+
+	if (!*res && errno != EINVAL && errno != EBADF) {
+		pr_perror("PR_SET_VMA_ANON_NAME failed");
+		ret = -1;
+	}
+
+	munmap(addr, PAGE_SIZE);
+	return ret;
+}
+
+static int kerndat_has_anon_vma_name(void)
+{
+	if (try_anon_vma_name(MAP_PRIVATE, &kdat.has_anon_vma_name))
+		return -1;
+	if (!kdat.has_anon_vma_name)
+		return 0;
+	return try_anon_vma_name(MAP_SHARED, &kdat.has_anon_shmem_name);
+}
+
 static int kerndat_has_statmount(void)
 {
 	struct cr_statmount smbuf = {};
@@ -2262,6 +2312,14 @@ int kerndat_init(void)
 	}
 	if (!ret && kerndat_has_timer_cr_ids()) {
 		pr_err("kerndat_has_timer_cr_ids has failed when initializing kerndat.\n");
+		ret = -1;
+	}
+	if (!ret && kerndat_has_memory_merge()) {
+		pr_err("kerndat_has_memory_merge has failed when initializing kerndat.\n");
+		ret = -1;
+	}
+	if (!ret && kerndat_has_anon_vma_name()) {
+		pr_err("kerndat_has_anon_vma_name has failed when initializing kerndat.\n");
 		ret = -1;
 	}
 	if (!ret && kerndat_has_madv_guard()) {
