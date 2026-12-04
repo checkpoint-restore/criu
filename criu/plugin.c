@@ -206,6 +206,7 @@ void cr_plugin_fini(int stage, int ret)
 		if (this->d->version == CRIU_PLUGIN_VERSION_OLD)
 			xfree(this->d);
 		dlclose(h);
+		xfree(this);
 	}
 }
 
