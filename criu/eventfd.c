@@ -69,14 +69,21 @@ const struct fdtype_ops eventfd_dump_ops = {
 static int eventfd_open(struct file_desc *d, int *new_fd)
 {
 	struct eventfd_file_info *info;
+	uint64_t counter;
 	int tmp;
 
 	info = container_of(d, struct eventfd_file_info, d);
 
-	tmp = eventfd(info->efe->counter, 0);
+	tmp = eventfd(0, info->efe->semaphore ? EFD_SEMAPHORE : 0);
 	if (tmp < 0) {
 		pr_perror("Can't create eventfd %#08x", info->efe->id);
 		return -1;
+	}
+
+	counter = info->efe->counter;
+	if (counter && write(tmp, &counter, sizeof(counter)) != sizeof(counter)) {
+		pr_perror("Can't set counter of eventfd %#08x", info->efe->id);
+		goto err_close;
 	}
 
 	if (rst_file_params(tmp, info->efe->fown, info->efe->flags)) {
