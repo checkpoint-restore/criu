@@ -72,6 +72,7 @@ struct proc_status_creds {
 	unsigned int gids[4];
 
 	u32 last_filter;
+	u32 fdsize;
 
 	/*
 	 * Keep them at the end of structure

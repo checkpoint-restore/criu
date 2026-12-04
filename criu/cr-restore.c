@@ -1128,6 +1128,9 @@ static inline int fork_with_pid(struct pstree_item *item)
 		if (ca.core->tc->has_stop_signo)
 			item->pid->stop_signo = ca.core->tc->stop_signo;
 
+		if (ca.core->tc->has_fdsize)
+			rsti(item)->fdsize = ca.core->tc->fdsize;
+
 		if (item->pid->state != TASK_DEAD && !task_alive(item)) {
 			pr_err("Unknown task state %d\n", item->pid->state);
 			return -1;

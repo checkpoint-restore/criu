@@ -1349,6 +1349,9 @@ int prepare_fds(struct pstree_item *me)
 		}
 	}
 
+	if (task_alive(me))
+		restore_fdsize(me);
+
 	ret = open_fdinfos(me);
 
 	if (rsti(me)->fdt)

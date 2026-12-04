@@ -754,6 +754,7 @@ static int collect_children(struct pstree_item *item)
 		c->pid->real = pid;
 		c->parent = item;
 		c->pid->state = ret;
+		dmpi(c)->fdsize = creds.fdsize;
 		list_add_tail(&c->sibling, &item->children);
 
 		ret = seccomp_collect_entry(pid, creds.s.seccomp_mode);
@@ -1149,6 +1150,7 @@ int collect_pstree(void)
 
 	pr_info("Seized task %d, state %d\n", pid, ret);
 	root_item->pid->state = ret;
+	dmpi(root_item)->fdsize = creds.fdsize;
 
 	ret = seccomp_collect_entry(pid, creds.s.seccomp_mode);
 	if (ret < 0)

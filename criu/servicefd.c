@@ -233,6 +233,7 @@ static int move_service_fd(struct pstree_item *me, int type, int new_id, int new
 		return -1;
 	} else if (ret != new) {
 		pr_err("%s busy target %d -> %d\n", sfd_type_name(type), old, new);
+		close(ret);
 		return -1;
 	} else if (!(rsti(me)->clone_flags & CLONE_FILES))
 		close(old);
@@ -290,7 +291,7 @@ static int choose_service_fd_base(struct pstree_item *me)
 
 int clone_service_fd(struct pstree_item *me)
 {
-	int id, new_base, i, ret = -1;
+	int id, new_base, i;
 
 	new_base = choose_service_fd_base(me);
 	id = rsti(me)->service_fd_id;
@@ -302,16 +303,66 @@ int clone_service_fd(struct pstree_item *me)
 		return 0;
 
 	/* Dup sfds in memmove() style: they may overlap */
-	if (get_service_fd(LOG_FD_OFF) < new_base - LOG_FD_OFF - SERVICE_FD_MAX * id)
-		for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++)
-			move_service_fd(me, i, id, new_base);
-	else
-		for (i = SERVICE_FD_MAX - 1; i > SERVICE_FD_MIN; i--)
-			move_service_fd(me, i, id, new_base);
+	if (get_service_fd(LOG_FD_OFF) < new_base - LOG_FD_OFF - SERVICE_FD_MAX * id) {
+		for (i = SERVICE_FD_MIN + 1; i < SERVICE_FD_MAX; i++) {
+			if (move_service_fd(me, i, id, new_base))
+				return -1;
+		}
+	} else {
+		for (i = SERVICE_FD_MAX - 1; i > SERVICE_FD_MIN; i--) {
+			if (move_service_fd(me, i, id, new_base))
+				return -1;
+		}
+	}
 
 	service_fd_base = new_base;
 	service_fd_id = id;
-	ret = 0;
 
-	return ret;
+	return 0;
+}
+
+/*
+ * Pre-expand the task's kernel fdtable to its checkpointed FDSize.
+ *
+ * This runs after create_children_and_session() so non-CLONE_FILES children do
+ * not inherit an ancestor's expanded fdtable via dup_fd(), and before threads
+ * or target RLIMIT_NOFILE are restored in the restorer blob so expand_fdtable()
+ * avoids synchronize_rcu() when files->count == 1.
+ */
+void restore_fdsize(struct pstree_item *me)
+{
+	u32 fdsize = rsti(me)->fdsize;
+	int src_fd, target_fd, tmp_fd;
+
+	if (!fdsize || service_fd_rlim_cur <= 0)
+		return;
+
+	if (fdsize > (u32)service_fd_rlim_cur) {
+		pr_warn("Clamping saved FDSize %u to CRIU's RLIMIT_NOFILE (%d)\n",
+			fdsize, service_fd_rlim_cur);
+		fdsize = (u32)service_fd_rlim_cur;
+	}
+
+	target_fd = (int)fdsize - 1;
+	/*
+	 * Service FDs sit just below service_fd_base, so the fdtable already
+	 * covers at least service_fd_base entries. Expanding only above
+	 * service_fd_base also keeps target_fd clear of all service FDs.
+	 */
+	if (target_fd < service_fd_base)
+		return;
+
+	src_fd = get_service_fd(CR_PROC_FD_OFF);
+	if (src_fd < 0)
+		src_fd = get_service_fd(PROC_FD_OFF);
+	if (src_fd < 0)
+		return;
+
+	tmp_fd = fcntl(src_fd, F_DUPFD_CLOEXEC, target_fd);
+	if (tmp_fd < 0) {
+		pr_pwarn("Failed to pre-expand FDSize to %u (target fd %d)", fdsize, target_fd);
+		return;
+	}
+
+	close(tmp_fd);
 }
