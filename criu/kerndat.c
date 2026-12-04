@@ -1771,6 +1771,35 @@ static int kerndat_has_timer_cr_ids(void)
 	return 0;
 }
 
+static int kerndat_has_mdwe(void)
+{
+	int status;
+	pid_t pid;
+
+	/* MDWE can't be cleared once it's set, so try it in a child */
+	pid = fork();
+	if (pid < 0) {
+		pr_perror("Can't fork to check MDWE");
+		return -1;
+	}
+	if (pid == 0) {
+		if (!prctl(PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN | PR_MDWE_NO_INHERIT, 0, 0, 0))
+			_exit(0);
+		if (!prctl(PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN, 0, 0, 0))
+			_exit(1);
+		_exit(2);
+	}
+
+	if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) {
+		pr_perror("Can't wait for the MDWE check");
+		return -1;
+	}
+
+	kdat.has_mdwe = WEXITSTATUS(status) < 2;
+	kdat.has_mdwe_no_inherit = WEXITSTATUS(status) == 0;
+	return 0;
+}
+
 static int kerndat_has_statmount(void)
 {
 	struct cr_statmount smbuf = {};
@@ -2262,6 +2291,10 @@ int kerndat_init(void)
 	}
 	if (!ret && kerndat_has_timer_cr_ids()) {
 		pr_err("kerndat_has_timer_cr_ids has failed when initializing kerndat.\n");
+		ret = -1;
+	}
+	if (!ret && kerndat_has_mdwe()) {
+		pr_err("kerndat_has_mdwe has failed when initializing kerndat.\n");
 		ret = -1;
 	}
 	if (!ret && kerndat_has_madv_guard()) {
