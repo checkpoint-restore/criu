@@ -89,7 +89,7 @@ static int cr_dedup_one_pagemap(unsigned long img_id, int flags)
 
 		pr_debug("dedup iovec %" PRIx64 " - %" PRIx64 "\n",
 			 pr.pe->vaddr, pr.pe->vaddr + pagemap_len(pr.pe));
-		if (!pagemap_in_parent(pr.pe)) {
+		if (pagemap_present(pr.pe) && !pagemap_in_parent(pr.pe)) {
 			ret = dedup_one_iovec(prp, pr.pe->vaddr, pagemap_len(pr.pe));
 			if (ret)
 				goto exit;
