@@ -566,7 +566,8 @@ int close_fds(int minfd)
 	return 0;
 }
 
-int cr_system_userns(int in, int out, int err, char *cmd, char *const argv[], unsigned flags, int userns_pid)
+static int cr_system_userns_status(int in, int out, int err, char *cmd, char *const argv[], unsigned flags,
+				   int userns_pid, int *status_p)
 {
 	sigset_t blockmask, oldmask;
 	int ret = -1, status;
@@ -665,7 +666,9 @@ int cr_system_userns(int in, int out, int err, char *cmd, char *const argv[], un
 		}
 	}
 
-	ret = status ? -1 : 0;
+	if (status_p)
+		*status_p = status;
+	ret = 0;
 out:
 	if (sigprocmask(SIG_SETMASK, &oldmask, NULL) == -1) {
 		pr_perror("Can not unset mask of blocked signals");
@@ -673,6 +676,21 @@ out:
 	}
 
 	return ret;
+}
+
+int cr_system_userns(int in, int out, int err, char *cmd, char *const argv[], unsigned flags, int userns_pid)
+{
+	int status;
+
+	if (cr_system_userns_status(in, out, err, cmd, argv, flags, userns_pid, &status) < 0)
+		return -1;
+
+	return status ? -1 : 0;
+}
+
+int cr_system_status(int in, int out, int err, char *cmd, char *const argv[], unsigned flags, int *status)
+{
+	return cr_system_userns_status(in, out, err, cmd, argv, flags, -1, status);
 }
 
 struct child_args {
