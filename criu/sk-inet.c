@@ -479,8 +479,11 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 #define IPV6_ADDR_SCOPE_LINKLOCAL 0x02
 static bool needs_scope_id(uint32_t *src_addr)
 {
-	if ((src_addr[0] & htonl(0xFF00000)) == htonl(0xFF000000)) {
-		if (src_addr[1] & (IPV6_ADDR_SCOPE_LINKLOCAL | IPV6_ADDR_SCOPE_NODELOCAL))
+	if ((src_addr[0] & htonl(0xFF000000)) == htonl(0xFF000000)) {
+		/* Multicast scope is the low nibble of the second byte */
+		unsigned int scope = (ntohl(src_addr[0]) >> 16) & 0x0f;
+
+		if (scope == IPV6_ADDR_SCOPE_LINKLOCAL || scope == IPV6_ADDR_SCOPE_NODELOCAL)
 			return true;
 	}
 
