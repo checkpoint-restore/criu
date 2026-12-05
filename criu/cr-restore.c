@@ -3660,6 +3660,11 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 			nr_has_personality++;
 		}
 
+		if (tcore->thread_core->has_mce_kill_policy) {
+			thread_args[i].has_mce_kill_policy = true;
+			thread_args[i].mce_kill_policy = tcore->thread_core->mce_kill_policy;
+		}
+
 		ret = prep_sched_info(&thread_args[i].sp, tcore->thread_core);
 		if (ret)
 			goto err;
