@@ -34,6 +34,7 @@ struct sk_opt sk_opts_v4[] = {
 	{ SOL_IP, IP_TOS, IPTOS_TOS(IPTOS_THROUGHPUT) },
 	{ SOL_IP, IP_RECVTOS, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVTTL, IP_OPT_VAL },
+	{ SOL_IP, IP_RECVERR, IP_OPT_VAL },
 	{ SOL_IP, IP_CHECKSUM, IP_OPT_VAL },
 };
 
@@ -50,8 +51,10 @@ struct sk_opt sk_opts_v6[] = {
 	 * if CRIU mixes up the two flags on dump or restore.
 	 */
 	{ SOL_IPV6, IPV6_RECVTCLASS, !IP_OPT_VAL },
+	{ SOL_IPV6, IPV6_RECVERR, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVTOS, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVTTL, IP_OPT_VAL },
+	{ SOL_IP, IP_RECVERR, !IP_OPT_VAL },
 	{ SOL_IP, IP_CHECKSUM, IP_OPT_VAL },
 };
 
