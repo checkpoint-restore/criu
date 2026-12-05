@@ -28,6 +28,10 @@
 #define IP_CHECKSUM 23
 #endif
 
+#ifndef TCP_FASTOPEN_NO_COOKIE
+#define TCP_FASTOPEN_NO_COOKIE 34
+#endif
+
 #ifndef IPV6_HDRINCL
 #define IPV6_HDRINCL 36
 #endif

@@ -969,6 +969,11 @@ static int open_inet_sk(struct file_desc *d, int *new_fd)
 	if (restore_opt(sk, SOL_SOCKET, SO_REUSEPORT, &yes))
 		goto err;
 
+	/* Set TCP_FASTOPEN_NO_COOKIE before restore moves the socket out of TCP_CLOSE. */
+	if (ie->proto == IPPROTO_TCP && ie->tcp_opts && ie->tcp_opts->has_fastopen_no_cookie &&
+	    restore_opt(sk, SOL_TCP, TCP_FASTOPEN_NO_COOKIE, &ie->tcp_opts->fastopen_no_cookie))
+		goto err;
+
 	if (tcp_connection(ie)) {
 		if (!opts.tcp_established_ok && !opts.tcp_close) {
 			pr_err("Connected TCP socket in image\n");
