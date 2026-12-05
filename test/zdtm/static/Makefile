@@ -44,6 +44,7 @@ TST_NOFILE	:=				\
 		socket_udp-broadcast		\
 		socket_udp-corked		\
 		socket6_udp			\
+		socket6_udp_mcast		\
 		socket_udp_shutdown		\
 		socket_icmp			\
 		socket6_icmp			\
