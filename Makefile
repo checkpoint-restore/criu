@@ -462,7 +462,7 @@ ruff:
 		lib/pycriu/images/images.py \
 		scripts/criu-ns \
 		scripts/magic-gen.py \
-		test/others/criu-ns/run.py \
+		test/others/criu-ns/*.py \
 		crit/*.py \
 		crit/crit/*.py \
 		test/others/crit/*.py \
