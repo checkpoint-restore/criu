@@ -649,6 +649,20 @@ static int kerndat_loginuid(void)
 	return 0;
 }
 
+static int kerndat_has_coredump_filter(void)
+{
+	int fd;
+
+	/* No such file: CONFIG_ELF_CORE disabled */
+	fd = __open_proc(PROC_SELF, ENOENT, O_RDONLY, "coredump_filter");
+	if (fd < 0)
+		return errno == ENOENT ? 0 : -1;
+
+	kdat.has_coredump_filter = true;
+	close(fd);
+	return 0;
+}
+
 static int kerndat_iptables_has_xtlocks(void)
 {
 	int fd;
@@ -2044,6 +2058,10 @@ static int root_only_init(void)
 
 	if (!ret && kerndat_loginuid()) {
 		pr_err("kerndat_loginuid failed when initializing kerndat.\n");
+		ret = -1;
+	}
+	if (!ret && kerndat_has_coredump_filter()) {
+		pr_err("kerndat_has_coredump_filter failed when initializing kerndat.\n");
 		ret = -1;
 	}
 	if (!ret && kerndat_tun_netns()) {
