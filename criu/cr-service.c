@@ -143,17 +143,21 @@ static void set_resp_err(CriuResp *resp)
 	resp->cr_errmsg = log_first_err();
 }
 
-static void send_criu_err(int sk, char *msg)
+static void send_criu_err_resp(int sk)
 {
 	CriuResp resp = CRIU_RESP__INIT;
-
-	pr_perror("RPC error: %s", msg);
 
 	resp.type = CRIU_REQ_TYPE__EMPTY;
 	resp.success = false;
 	set_resp_err(&resp);
 
 	send_criu_msg(sk, &resp);
+}
+
+static void send_criu_err(int sk, char *msg)
+{
+	pr_perror("RPC error: %s", msg);
+	send_criu_err_resp(sk);
 }
 
 int send_criu_dump_resp(int socket_fd, bool success, bool restored)
@@ -1134,6 +1138,20 @@ static int chk_keepopen_req(CriuReq *msg)
 }
 
 /*
+ * A bad keep_open request is a protocol error, not a failed syscall,
+ * so log it without errno before replying to the client.
+ */
+static int chk_keepopen_req_reply(int sk, CriuReq *msg)
+{
+	if (!chk_keepopen_req(msg))
+		return 0;
+
+	pr_err("RPC error: Bad keep_open req\n");
+	send_criu_err_resp(sk);
+	return -1;
+}
+
+/*
  * Each received request replaces *msg, so that the caller always
  * holds (and frees) the latest one.
  */
@@ -1152,10 +1170,8 @@ static int pre_dump_loop(int sk, CriuReq **msg)
 			pr_perror("Can't recv request");
 			return -1;
 		}
-		if (chk_keepopen_req(*msg)) {
-			send_criu_err(sk, "Bad keep_open req");
+		if (chk_keepopen_req_reply(sk, *msg))
 			return -1;
-		}
 	} while ((*msg)->type == CRIU_REQ_TYPE__PRE_DUMP);
 
 	if ((*msg)->type != CRIU_REQ_TYPE__DUMP) {
@@ -1485,7 +1501,7 @@ more:
 		goto err;
 	}
 
-	if (chk_keepopen_req(msg))
+	if (chk_keepopen_req_reply(sk, msg))
 		goto err;
 
 	switch (msg->type) {
