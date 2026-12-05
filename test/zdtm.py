@@ -2443,9 +2443,60 @@ class Launcher:
             testline = u"ok %d - %s # SKIP %s" % (self.__runtest, name, reason)
             print(testline, file=self.__file_report)
 
+    def __spawn_test(self, name, desc, flavor, retries_left):
+        nd = ('nocr', 'norst', 'pre', 'iters', 'page_server',
+              'page_server_socket', 'sibling',
+              'stop', 'empty_ns', 'fault', 'keep_img', 'report', 'snaps',
+              'sat', 'script', 'rpc', 'criu_config', 'lazy_pages', 'join_ns',
+              'dedup', 'sbs', 'freezecg', 'user', 'dry_run', 'noauto_dedup',
+              'remote_lazy_pages', 'show_stats', 'lazy_migrate', 'stream',
+              'extmem_provider', 'extmem_provider_image_fallback',
+              'extmem_provider_vma_fallback',
+              'tls', 'criu_bin', 'crit_bin', 'pre_dump_mode', 'image_io_mode', 'mntns_compat_mode',
+              'rootless', 'preload_libfault', 'mocked_cuda_checkpoint', 'cuda_checkpoint',
+              'compress', 'compress_acceleration', 'compress_block',
+              'pycriu_search_path')
+        arg = repr((name, desc, flavor, {d: self.__opts[d] for d in nd}))
+
+        if self.__use_log:
+            logf = name.replace('/', '_') + ".log"
+            log = open(logf, "w")
+        else:
+            logf = None
+            log = None
+
+        if self.__opts['rootless'] and os.getuid() == 0:
+            os.setgid(NON_ROOT_UID)
+            os.setuid(NON_ROOT_UID)
+        env = dict(os.environ, CR_CT_TEST_INFO=arg)
+        if self.__opts['mocked_cuda_checkpoint']:
+            cuda_mock_dir = os.path.join(os.getcwd(), "cuda-checkpoint")
+            env["PATH"] = cuda_mock_dir + ":" + env["PATH"]
+            if "LD_LIBRARY_PATH" in env:
+                env["LD_LIBRARY_PATH"] = cuda_mock_dir + ":" + env["LD_LIBRARY_PATH"]
+            else:
+                env["LD_LIBRARY_PATH"] = cuda_mock_dir
+        sub = subprocess.Popen(["./zdtm_ct", "zdtm.py"],
+                               env=env,
+                               stdout=log,
+                               stderr=subprocess.STDOUT,
+                               close_fds=True)
+        self.__subs[sub.pid] = {
+            'sub': sub,
+            'log': logf,
+            'name': name,
+            'desc': desc,
+            'flavor': flavor,
+            'retries_left': retries_left,
+            "start": time.time()
+        }
+
+        if log:
+            log.close()
+
     def run_test(self, name, desc, flavor):
 
-        if len(self.__subs) >= self.__max:
+        while len(self.__subs) >= self.__max:
             self.wait()
 
         self.__check_kernel_taint()
@@ -2471,55 +2522,11 @@ class Launcher:
         self.__nr += 1
         self.__show_progress(name)
 
-        nd = ('nocr', 'norst', 'pre', 'iters', 'page_server',
-              'page_server_socket', 'sibling',
-              'stop', 'empty_ns', 'fault', 'keep_img', 'report', 'snaps',
-              'sat', 'script', 'rpc', 'criu_config', 'lazy_pages', 'join_ns',
-              'dedup', 'sbs', 'freezecg', 'user', 'dry_run', 'noauto_dedup',
-              'remote_lazy_pages', 'show_stats', 'lazy_migrate', 'stream',
-              'extmem_provider', 'extmem_provider_image_fallback',
-              'extmem_provider_vma_fallback',
-              'tls', 'criu_bin', 'crit_bin', 'pre_dump_mode', 'image_io_mode', 'mntns_compat_mode',
-              'rootless', 'preload_libfault', 'mocked_cuda_checkpoint', 'cuda_checkpoint',
-              'compress', 'compress_acceleration', 'compress_block',
-              'pycriu_search_path')
-        arg = repr((name, desc, flavor, {d: self.__opts[d] for d in nd}))
-
-        if self.__use_log:
-            logf = name.replace('/', '_') + ".log"
-            log = open(logf, "w")
-        else:
-            logf = None
-            log = None
-
-        if opts['rootless'] and os.getuid() == 0:
-            os.setgid(NON_ROOT_UID)
-            os.setuid(NON_ROOT_UID)
-        env = dict(os.environ, CR_CT_TEST_INFO=arg)
-        if opts['mocked_cuda_checkpoint']:
-            cuda_mock_dir = os.path.join(os.getcwd(), "cuda-checkpoint")
-            env["PATH"] = cuda_mock_dir + ":" + env["PATH"]
-            if "LD_LIBRARY_PATH" in env:
-                env["LD_LIBRARY_PATH"] = cuda_mock_dir + ":" + env["LD_LIBRARY_PATH"]
-            else:
-                env["LD_LIBRARY_PATH"] = cuda_mock_dir
-        sub = subprocess.Popen(["./zdtm_ct", "zdtm.py"],
-                               env=env,
-                               stdout=log,
-                               stderr=subprocess.STDOUT,
-                               close_fds=True)
-        self.__subs[sub.pid] = {
-            'sub': sub,
-            'log': logf,
-            'name': name,
-            "start": time.time()
-        }
-
-        if log:
-            log.close()
+        retries_left = max(0, int(self.__opts.get('flaky_retries', 2))) if test_flag(desc, 'flaky') else 0
+        self.__spawn_test(name, desc, flavor, retries_left)
 
         if test_flag(desc, 'excl') or link_remap_excl:
-            self.wait()
+            self.wait_all()
 
     def __wait_one(self, flags):
         signal.alarm(10)
@@ -2536,13 +2543,25 @@ class Launcher:
                 break
         signal.alarm(0)
 
-        self.__runtest += 1
         if pid != 0:
             sub = self.__subs.pop(pid)
             # The following wait() is not useful for our domain logic.
             # It's useful for taming warnings in subprocess.Popen.__del__()
             sub['sub'].wait()
             self.__check_kernel_taint()
+            if status != 0 and sub['retries_left'] > 0:
+                if sub['log']:
+                    with open(sub['log']) as sublog:
+                        print("%s" % sublog.read().encode(
+                            'ascii', 'ignore').decode('utf-8'))
+                    os.unlink(sub['log'])
+                print("Retrying flaky test %s (retries left: %d)" % (
+                    sub['name'], sub['retries_left']))
+                self.__spawn_test(sub['name'], sub['desc'], sub['flavor'],
+                                  sub['retries_left'] - 1)
+                return True
+
+            self.__runtest += 1
             if status != 0:
                 self.__fail = True
                 failed_flavor = decode_flav(os.WEXITSTATUS(status))
@@ -3179,6 +3198,10 @@ def get_cli_args():
     rp.add_argument("--keep-going",
                     help="Keep running tests in spite of failures",
                     action='store_true')
+    rp.add_argument("--flaky-retries",
+                    help="Retry tests marked as flaky up to N times on failure",
+                    type=int,
+                    default=2)
     rp.add_argument("--ignore-taint",
                     help="Don't care about kernel taint changes",
                     action='store_true')
