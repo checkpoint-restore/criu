@@ -315,6 +315,7 @@ def show_usage():
 Usage:
   {0} dump|pre-dump -t PID [<options>]
   {0} restore [<options>]
+  {0} check [<options>]
 \nCommands:
   dump           checkpoint a process/tree identified by pid
   pre-dump       pre-dump task(s) minimizing their frozen time
