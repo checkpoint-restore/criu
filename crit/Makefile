@@ -8,6 +8,7 @@ ${VERSION_FILE}:
 
 install: ${VERSION_FILE}
 ifeq ($(SKIP_PIP_INSTALL),0)
+	$(Q) $(PYTHON) ./scripts/uninstall_module.py --prefix=$(DESTDIR)$(PREFIX) --quiet crit
 	$(E) "  INSTALL " crit
 	$(Q) $(PYTHON) -m pip install $(PIPFLAGS) --prefix=$(DESTDIR)$(PREFIX) ./crit
 else
