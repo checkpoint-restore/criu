@@ -739,6 +739,8 @@ int dump_thread_core(int pid, CoreEntry *core, const struct parasite_dump_thread
 		tc->personality = ti->personality;
 		tc->has_personality = true;
 		pr_info("%d has personality 0x%x\n", pid, ti->personality);
+		tc->mce_kill_policy = ti->mce_kill_policy;
+		tc->has_mce_kill_policy = true;
 		tc->comm = xstrdup(ti->comm);
 		if (tc->comm == NULL)
 			return -1;

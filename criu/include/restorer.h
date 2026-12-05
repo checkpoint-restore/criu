@@ -119,6 +119,8 @@ struct thread_restore_args {
 	unsigned long timerslack_ns;
 	bool has_personality;
 	u32 personality;
+	bool has_mce_kill_policy;
+	u32 mce_kill_policy;
 
 	struct thread_creds_args *creds_args;
 
