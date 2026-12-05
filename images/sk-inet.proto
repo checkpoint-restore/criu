@@ -27,6 +27,8 @@ message ip_opts_entry {
 	optional uint32			tclass		= 10;
 	optional bool			recvtclass	= 11;
 	optional bool			checksum	= 12;
+	optional bool			recverr		= 13;
+	optional bool			ipv6_recverr	= 14;
 }
 
 message inet_sk_entry {

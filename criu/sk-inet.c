@@ -445,6 +445,7 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVPKTINFO, &ioe->pktinfo);
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_TCLASS, &ioe->tclass);
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVTCLASS, &ioe->recvtclass);
+		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVERR, &ioe->ipv6_recverr);
 	} else {
 		ret |= dump_opt(sk, SOL_IP, IP_FREEBIND, &ioe->freebind);
 		ret |= dump_opt(sk, SOL_IP, IP_PKTINFO, &ioe->pktinfo);
@@ -456,6 +457,7 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 	if (family == AF_INET || type != SOCK_RAW) {
 		ret |= dump_opt(sk, SOL_IP, IP_RECVTOS, &ioe->recvtos);
 		ret |= dump_opt(sk, SOL_IP, IP_RECVTTL, &ioe->recvttl);
+		ret |= dump_opt(sk, SOL_IP, IP_RECVERR, &ioe->recverr);
 		ret |= dump_ip_checksum(sk, ioe);
 	}
 
@@ -467,6 +469,8 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 	ioe->has_recvttl = !!ioe->recvttl;
 	ioe->has_tclass = !!ioe->tclass;
 	ioe->has_recvtclass = !!ioe->recvtclass;
+	ioe->has_recverr = !!ioe->recverr;
+	ioe->has_ipv6_recverr = !!ioe->ipv6_recverr;
 
 	return ret;
 }
@@ -882,6 +886,8 @@ int restore_ip_opts(int sk, int family, int proto, IpOptsEntry *ioe)
 			ret |= restore_opt(sk, SOL_IPV6, IPV6_TCLASS, &ioe->tclass);
 		if (ioe->has_recvtclass)
 			ret |= restore_opt(sk, SOL_IPV6, IPV6_RECVTCLASS, &ioe->recvtclass);
+		if (ioe->has_ipv6_recverr)
+			ret |= restore_opt(sk, SOL_IPV6, IPV6_RECVERR, &ioe->ipv6_recverr);
 	} else {
 		if (ioe->has_freebind)
 			ret |= restore_opt(sk, SOL_IP, IP_FREEBIND, &ioe->freebind);
@@ -897,6 +903,8 @@ int restore_ip_opts(int sk, int family, int proto, IpOptsEntry *ioe)
 		ret |= restore_opt(sk, SOL_IP, IP_RECVTOS, &ioe->recvtos);
 	if (ioe->has_recvttl)
 		ret |= restore_opt(sk, SOL_IP, IP_RECVTTL, &ioe->recvttl);
+	if (ioe->has_recverr)
+		ret |= restore_opt(sk, SOL_IP, IP_RECVERR, &ioe->recverr);
 	if (ioe->has_checksum)
 		ret |= restore_opt(sk, SOL_IP, IP_CHECKSUM, &ioe->checksum);
 
