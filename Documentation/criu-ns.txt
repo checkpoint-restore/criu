@@ -16,6 +16,8 @@ SYNOPSIS
 
 *criu-ns* 'check' [<options>]
 
+*criu-ns* -h|--help
+
 DESCRIPTION
 -----------
 The *criu-ns* command executes 'criu' in a new PID and mount namespace.
