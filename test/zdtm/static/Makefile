@@ -176,6 +176,7 @@ TST_NOFILE	:=				\
 		file_cloexec			\
 		proc-self			\
 		eventfs00			\
+		eventfd00			\
 		epoll				\
 		epoll01				\
 		signalfd00			\
