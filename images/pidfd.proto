@@ -6,7 +6,11 @@ import "fown.proto";
 
 message pidfd_entry {
 	required uint32		id		= 1;
+	// pidfs inode number of the struct pid, see pidfd_query_ino(): the
+	// low 32 bits here, the high 32 bits in ino_hi. 0 when the pidfd is
+	// not on pidfs (before Linux 6.9 all pidfds share one anon inode).
 	required uint32		ino		= 2;
+	optional uint32		ino_hi		= 7;
 	required uint32		flags		= 3;
 	required int32		nspid		= 4;
 	required fown_entry	fown		= 5;

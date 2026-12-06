@@ -33,11 +33,17 @@ struct criu_pidfd_info {
 #define CRIU_PIDFD_INFO_EXIT (1UL << 3)
 #define CRIU_PIDFD_GET_INFO  _IOWR(0xFF, 11, struct criu_pidfd_info)
 
+/* <linux/fs.h> clashes with <sys/mount.h>. */
+#ifndef FS_IOC_GETVERSION
+#define FS_IOC_GETVERSION _IOR('v', 1, long)
+#endif
+
 extern const struct fdtype_ops pidfd_dump_ops;
 extern struct collect_image_info pidfd_cinfo;
 extern int is_pidfd_link(char *link);
 extern void init_dead_pidfd_hash(void);
 extern int pidfd_query_exit(int pidfd, int *exit_code);
+extern int pidfd_query_ino(int pidfd, uint64_t *ino);
 struct pidfd_dump_info {
 	PidfdEntry pidfe;
 	pid_t pid;

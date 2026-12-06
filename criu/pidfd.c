@@ -5,12 +5,16 @@
 #include "pidfd.pb-c.h"
 #include "protobuf.h"
 #include "pstree.h"
+#include <inttypes.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/wait.h>
 #include <signal.h>
 #include "common/bug.h"
 #include "rst-malloc.h"
 #include "rst_info.h"
+#include "fs-magic.h"
 
 #include "compel/plugins/std/syscall-codes.h"
 
@@ -30,7 +34,7 @@ struct pidfd_info {
 };
 
 struct dead_pidfd {
-	unsigned int ino;
+	uint64_t ino;
 	int creator_id;
 
 	struct hlist_node hash;
@@ -46,7 +50,7 @@ void init_dead_pidfd_hash(void)
 		INIT_HLIST_HEAD(&dead_pidfd_hash[i]);
 }
 
-static struct dead_pidfd *lookup_dead_pidfd(unsigned int ino)
+static struct dead_pidfd *lookup_dead_pidfd(uint64_t ino)
 {
 	struct dead_pidfd *dead;
 	struct hlist_head *chain;
@@ -83,6 +87,46 @@ int pidfd_query_exit(int pidfd, int *exit_code)
 	return 1;
 }
 
+/*
+ * Read the pidfs inode number of the struct pid @pidfd refers to. Since Linux
+ * 6.9 each struct pid has its own pidfs inode; before that all pidfds share
+ * one anon inode, so a pidfd not on pidfs fails here. Returns 0 on success.
+ */
+int pidfd_query_ino(int pidfd, uint64_t *ino)
+{
+	unsigned int gen = 0;
+	struct statfs stfs;
+	struct stat st;
+
+	if (fstatfs(pidfd, &stfs) < 0) {
+		pr_debug("fstatfs on pidfd %d failed: %s\n", pidfd, strerror(errno));
+		return -1;
+	}
+
+	if (stfs.f_type != PID_FS_MAGIC) {
+		pr_debug("pidfd %d is not on pidfs, its ino is no identity\n", pidfd);
+		return -1;
+	}
+
+	if (fstat(pidfd, &st) < 0) {
+		pr_debug("fstat on pidfd %d failed: %s\n", pidfd, strerror(errno));
+		return -1;
+	}
+
+	*ino = st.st_ino;
+
+	/*
+	 * Since Linux 6.14 a 32-bit kernel keeps the high half of the 64-bit
+	 * pidfs ino in i_generation (pidfs_init_inode()), read back with
+	 * FS_IOC_GETVERSION. It is 0 on 64-bit, and older kernels fail the
+	 * ioctl.
+	 */
+	if (ioctl(pidfd, FS_IOC_GETVERSION, &gen) == 0)
+		*ino |= (uint64_t)gen << 32;
+
+	return 0;
+}
+
 int is_pidfd_link(char *link)
 {
 	/*
@@ -92,10 +136,21 @@ int is_pidfd_link(char *link)
 	return is_anon_link_type(link, "[pidfd]");
 }
 
+static uint64_t pidfd_entry_ino(const PidfdEntry *pidfe)
+{
+	uint64_t ino = pidfe->ino;
+
+	if (pidfe->has_ino_hi)
+		ino |= (uint64_t)pidfe->ino_hi << 32;
+
+	return ino;
+}
+
 static void pr_info_pidfd(char *action, PidfdEntry *pidfe)
 {
-	pr_info("%s: id %#08x flags %u NSpid %d ino %u\n",
-		action, pidfe->id, pidfe->flags, pidfe->nspid, pidfe->ino
+	pr_info("%s: id %#08x flags %u NSpid %d ino %" PRIu64 "\n",
+		action, pidfe->id, pidfe->flags, pidfe->nspid,
+		pidfd_entry_ino(pidfe)
 	);
 }
 
@@ -103,9 +158,20 @@ static int dump_one_pidfd(int pidfd, u32 id, const struct fd_parms *p)
 {
 	struct pidfd_dump_info pidfd_info = {.pidfe = PIDFD_ENTRY__INIT};
 	FileEntry fe = FILE_ENTRY__INIT;
+	uint64_t ino;
 
 	if (parse_fdinfo(pidfd, FD_TYPES__PIDFD, &pidfd_info))
 		return -1;
+
+	/*
+	 * The fdinfo ino: line is only i_ino, and before pidfs it is the anon
+	 * inode all pidfds share. Record 0 for no identity then.
+	 */
+	if (pidfd_query_ino(pidfd, &ino) < 0)
+		ino = 0;
+	pidfd_info.pidfe.ino = (uint32_t)ino;
+	pidfd_info.pidfe.ino_hi = ino >> 32;
+	pidfd_info.pidfe.has_ino_hi = (ino >> 32) != 0;
 
 	if (p->flags & PIDFD_THREAD) {
 		pr_err("PIDFD_THREAD flag is currently not supported\n");
@@ -227,10 +293,10 @@ static int open_one_pidfd(struct file_desc *d, int *new_fd)
 		goto out;
 	}
 
-	dead = lookup_dead_pidfd(info->pidfe->ino);
+	dead = info->dead;
 	BUG_ON(!dead);
 
-	if (info->dead && info->dead->creator_id != info->pidfe->id) {
+	if (dead->creator_id != info->pidfe->id) {
 		int ret = recv_desc_from_peer(&info->d, &pidfd);
 		if (ret != 0) {
 			if (ret != 1)
@@ -307,6 +373,7 @@ static int collect_one_pidfd(void *obj, ProtobufCMessage *msg, struct cr_img *i)
 {
 	struct dead_pidfd *dead;
 	struct pidfd_info *info = obj;
+	uint64_t ino;
 
 	info->pidfe = pb_msg(msg, PidfdEntry);
 	pr_info_pidfd("Collected ", info->pidfe);
@@ -315,7 +382,9 @@ static int collect_one_pidfd(void *obj, ProtobufCMessage *msg, struct cr_img *i)
 	if (info->pidfe->nspid != -1)
 		goto out;
 
-	dead = lookup_dead_pidfd(info->pidfe->ino);
+	/* ino 0 is no identity: such a pidfd gets a stand-in of its own. */
+	ino = pidfd_entry_ino(info->pidfe);
+	dead = ino ? lookup_dead_pidfd(ino) : NULL;
 	if (!dead) {
 		dead = xmalloc(sizeof(*dead));
 		if (!dead) {
@@ -325,9 +394,10 @@ static int collect_one_pidfd(void *obj, ProtobufCMessage *msg, struct cr_img *i)
 
 		INIT_HLIST_NODE(&dead->hash);
 		dead->list = NULL;
-		dead->ino = info->pidfe->ino;
+		dead->ino = ino;
 		dead->creator_id = info->pidfe->id;
-		hlist_add_head(&dead->hash, &dead_pidfd_hash[dead->ino % DEAD_PIDFD_HASH_SIZE]);
+		if (dead->ino)
+			hlist_add_head(&dead->hash, &dead_pidfd_hash[dead->ino % DEAD_PIDFD_HASH_SIZE]);
 	}
 
 	info->dead = dead;
