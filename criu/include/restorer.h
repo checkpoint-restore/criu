@@ -6,6 +6,7 @@
 #include <sys/resource.h>
 #include <linux/filter.h>
 
+#include "mempolicy.h"
 #include "common/config.h"
 #include "types.h"
 #include "int.h"
@@ -119,6 +120,9 @@ struct thread_restore_args {
 	unsigned long timerslack_ns;
 	bool has_personality;
 	u32 personality;
+	bool has_mempolicy;
+	int mempolicy;
+	u64 mempolicy_nodes[CR_MPOL_WORDS];
 
 	struct thread_creds_args *creds_args;
 

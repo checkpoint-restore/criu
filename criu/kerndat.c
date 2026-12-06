@@ -1771,6 +1771,23 @@ static int kerndat_has_timer_cr_ids(void)
 	return 0;
 }
 
+static int kerndat_has_numa(void)
+{
+	int mode;
+
+	if (syscall(SYS_get_mempolicy, &mode, NULL, 0, NULL, 0)) {
+		if (errno != ENOSYS) {
+			pr_perror("get_mempolicy failed");
+			return -1;
+		}
+		pr_debug("NUMA policies aren't supported\n");
+		return 0;
+	}
+
+	kdat.has_numa = true;
+	return 0;
+}
+
 static int kerndat_has_statmount(void)
 {
 	struct cr_statmount smbuf = {};
@@ -2262,6 +2279,10 @@ int kerndat_init(void)
 	}
 	if (!ret && kerndat_has_timer_cr_ids()) {
 		pr_err("kerndat_has_timer_cr_ids has failed when initializing kerndat.\n");
+		ret = -1;
+	}
+	if (!ret && kerndat_has_numa()) {
+		pr_err("kerndat_has_numa has failed when initializing kerndat.\n");
 		ret = -1;
 	}
 	if (!ret && kerndat_has_madv_guard()) {

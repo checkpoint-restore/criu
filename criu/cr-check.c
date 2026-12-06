@@ -1407,6 +1407,16 @@ static int check_timer_cr_ids(void)
 	return 0;
 }
 
+static int check_numa(void)
+{
+	if (!kdat.has_numa) {
+		pr_warn("NUMA policies aren't supported\n");
+		return -1;
+	}
+
+	return 0;
+}
+
 static int check_statmount_by_fd(void)
 {
 	if (!kdat.has_statmount_by_fd) {
@@ -1896,6 +1906,7 @@ static struct feature_list feature_list[] = {
 	{ "ipv6_freebind", check_ipv6_freebind },
 	{ "pagemap_scan", check_pagemap_scan },
 	{ "timer_cr_ids", check_timer_cr_ids },
+	{ "numa", check_numa },
 	{ "overlayfs_maps", check_overlayfs_maps },
 	{ "pagemap_scan_guard_pages", check_pagemap_scan_guard_pages },
 	{ "statmount_by_fd", check_statmount_by_fd },

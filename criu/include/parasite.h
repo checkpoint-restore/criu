@@ -10,6 +10,7 @@
 #include <time.h>
 #include <signal.h>
 
+#include "mempolicy.h"
 #include "linux/rseq.h"
 
 #include "image.h"
@@ -186,6 +187,8 @@ struct parasite_dump_thread {
 	int pdeath_sig;
 	unsigned long timerslack_ns;
 	u32 personality;
+	int mempolicy; /* mode | flags, -1 without NUMA */
+	u64 mempolicy_nodes[CR_MPOL_WORDS];
 	char comm[TASK_COMM_LEN];
 	struct parasite_dump_creds creds[0];
 };

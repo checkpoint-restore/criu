@@ -48,6 +48,7 @@ void core_entry_free(CoreEntry *core)
 	if (core->thread_core) {
 		xfree(core->thread_core->creds->groups);
 		xfree(core->thread_core->comm);
+		xfree(core->thread_core->mempolicy_nodes);
 		xfree(core->thread_core->rseq_entry);
 		free_signal_queue(core->thread_core->signals_p);
 	}

@@ -208,6 +208,14 @@ static int dump_thread_common(struct parasite_dump_thread *ti)
 		ti->timerslack_ns = (unsigned long)slack;
 	}
 
+	ret = sys_get_mempolicy(&ti->mempolicy, (unsigned long *)ti->mempolicy_nodes, CR_MPOL_MAX_NODES, 0, 0);
+	if (ret == -ENOSYS) {
+		ti->mempolicy = -1;
+	} else if (ret) {
+		pr_err("Unable to get the NUMA policy: %d\n", ret);
+		goto out;
+	}
+
 	ret = sys_prctl(PR_GET_NAME, (unsigned long)&ti->comm, 0, 0, 0);
 	if (ret) {
 		pr_err("Unable to get the thread name: %d\n", ret);
