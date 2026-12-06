@@ -5,7 +5,6 @@
 
 #include "asm/prologue.h"
 
-static struct prologue_init_args *init_args;
 static int ctl_socket = -1;
 
 int std_ctl_sock(void)
@@ -52,8 +51,6 @@ int __export_std_compel_start(struct prologue_init_args *args, const plugin_init
 {
 	unsigned int i;
 	int ret = 0;
-
-	init_args = args;
 
 	ret = init_socket(args);
 	if (ret)
