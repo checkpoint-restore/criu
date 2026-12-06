@@ -732,6 +732,26 @@ static int sane_ring(struct parasite_aio *aio)
 	       ring->header_length == sizeof(struct aio_ring) && ring->nr == nr;
 }
 
+static int dump_vma_mempolicy(struct parasite_vma_mpol_args *args)
+{
+	unsigned int i, stride = VMA_MPOL_STRIDE(args->words);
+
+	for (i = 0; i < args->nr; i++) {
+		u64 *e = args->data + (unsigned long)i * stride;
+		int mode;
+		long ret;
+
+		ret = sys_get_mempolicy(&mode, (unsigned long *)(e + 2), args->words * 64, e[0], MPOL_F_ADDR);
+		if (ret) {
+			pr_err("Unable to get the NUMA policy at %lx: %ld\n", (unsigned long)e[0], ret);
+			return -1;
+		}
+		e[1] = mode;
+	}
+
+	return 0;
+}
+
 static int parasite_check_aios(struct parasite_check_aios_args *args)
 {
 	int i;
@@ -931,6 +951,9 @@ int parasite_daemon_cmd(int cmd, void *args)
 		break;
 	case PARASITE_CMD_CHECK_AIOS:
 		ret = parasite_check_aios(args);
+		break;
+	case PARASITE_CMD_DUMP_VMA_MEMPOLICY:
+		ret = dump_vma_mempolicy(args);
 		break;
 	case PARASITE_CMD_CHECK_VDSO_MARK:
 		ret = parasite_check_vdso_mark(args);

@@ -38,6 +38,7 @@ enum {
 	PARASITE_CMD_CHECK_VDSO_MARK,
 	PARASITE_CMD_CHECK_AIOS,
 	PARASITE_CMD_DUMP_CGROUP,
+	PARASITE_CMD_DUMP_VMA_MEMPOLICY,
 
 	PARASITE_CMD_MAX,
 };
@@ -177,6 +178,18 @@ struct parasite_check_rseq {
 	bool has_ptrace_get_rseq_conf; /* no need to check if supported */
 	bool rseq_inited;
 };
+
+/*
+ * One entry per VMA: its start, the policy mode and @words words of
+ * nodes. The parasite fills in the mode and the nodes.
+ */
+struct parasite_vma_mpol_args {
+	unsigned int nr;
+	unsigned int words;
+	u64 data[];
+};
+
+#define VMA_MPOL_STRIDE(words) (2 + (words))
 
 struct parasite_dump_thread {
 	unsigned int *tid_addr;

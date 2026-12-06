@@ -154,6 +154,13 @@ struct restore_vma_io {
 
 #define RIO_SIZE(niovs) (sizeof(struct restore_vma_io) + (niovs) * sizeof(struct iovec))
 
+struct restore_vma_mpol {
+	unsigned long start;
+	unsigned long len;
+	int mode;
+	u64 nodes[CR_MPOL_WORDS];
+};
+
 struct task_restore_args {
 	struct thread_restore_args *t; /* thread group leader */
 
@@ -176,6 +183,9 @@ struct task_restore_args {
 	/* Below arrays get remapped from RM_PRIVATE in sigreturn_restore */
 	VmaEntry *vmas;
 	unsigned int vmas_n;
+
+	struct restore_vma_mpol *vma_mpols;
+	unsigned int vma_mpols_n;
 
 	int vma_ios_fd;
 	struct restore_vma_io *vma_ios;

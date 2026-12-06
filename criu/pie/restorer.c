@@ -2704,6 +2704,24 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	}
 
 	/*
+	 * All VMAs are in place now. Pages that were already restored stay
+	 * where they are, the policy applies to new allocations.
+	 */
+	for (i = 0; i < args->vma_mpols_n; i++) {
+		struct restore_vma_mpol *vm = &args->vma_mpols[i];
+
+		ret = sys_mbind(vm->start, vm->len, vm->mode, (unsigned long *)vm->nodes, CR_MPOL_MAX_NODES + 1, 0);
+		if (ret == -EINVAL) {
+			pr_warn("Can't restore NUMA policy 0x%x of %lx on this machine\n", vm->mode, vm->start);
+			continue;
+		}
+		if (ret) {
+			pr_err("Unable to restore NUMA policy of %lx: %ld\n", vm->start, ret);
+			goto core_restore_end;
+		}
+	}
+
+	/*
 	 * Now when all VMAs are in their places time to set
 	 * up AIO rings.
 	 */

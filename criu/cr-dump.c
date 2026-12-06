@@ -113,6 +113,7 @@ void free_mappings(struct vm_area_list *vma_area_list)
 	list_for_each_entry_safe(vma_area, p, &vma_area_list->h, list) {
 		if (!vma_area->file_borrowed)
 			free(vma_area->vmst);
+		free(vma_area->e->mpol_nodes);
 		free(vma_area);
 	}
 
@@ -1509,6 +1510,11 @@ static int dump_one_task(struct pstree_item *item, InventoryEntry *parent_ie)
 		goto err_cure;
 	}
 
+	ret = parasite_dump_vma_mempolicy(parasite_ctl, &vmas);
+	if (ret) {
+		pr_err("Failed to dump NUMA policies (pid: %d)\n", pid);
+		goto err_cure;
+	}
 
 	ret = parasite_dump_misc_seized(parasite_ctl, &misc);
 	if (ret) {
