@@ -151,27 +151,25 @@ def explore_ps(opts):
     show_ps(psr, opts)
 
 
-files_img = None
+files_by_id = None
 
 
 def ftype_find_in_files(opts, ft, fid):
-    global files_img
+    global files_by_id
 
-    if files_img is None:
+    if files_by_id is None:
         try:
             with dinf(opts, "files.img") as f:
-                files_img = pycriu.images.load(f)['entries']
+                entries = pycriu.images.load(f)['entries']
         except Exception:
-            files_img = []
+            entries = []
 
-    if len(files_img) == 0:
-        return None
+        files_by_id = {}
+        for entry in entries:
+            if 'id' in entry:
+                files_by_id.setdefault(entry['id'], entry)
 
-    for f in files_img:
-        if f['id'] == fid:
-            return f
-
-    return None
+    return files_by_id.get(fid)
 
 
 def ftype_find_in_image(opts, ft, fid, img):
