@@ -29,6 +29,7 @@ TST_NOFILE	:=				\
 		sse20				\
 		mprotect00			\
 		personality00			\
+		numa00				\
 		timers				\
 		timers01			\
 		timerfd				\
@@ -665,6 +666,7 @@ uptime_grow:		LDLIBS += -lrt -pthread
 unlink_largefile:	CFLAGS += -D_FILE_OFFSET_BITS=64 -D_LARGEFILE64_SOURCE
 inotify_system_nodel:	CFLAGS += -DNO_DEL
 pthread00:		LDLIBS += -pthread
+numa00:			LDLIBS += -pthread
 pthread00-pac:		CFLAGS += ${PAC_CFLAGS}
 pthread00-pac:		LDLIBS += -pthread
 pthread01:		LDLIBS += -pthread
