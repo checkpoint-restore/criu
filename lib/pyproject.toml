@@ -17,4 +17,4 @@ dependencies = ["protobuf"]
 packages = ["pycriu", "pycriu.images"]
 
 [tool.setuptools.dynamic]
-version = {attr = "pycriu.__version__"}
+version = {attr = "pycriu.version.__version__"}
