@@ -22,4 +22,4 @@ compression = ["lz4"]
 packages = ["crit"]
 
 [tool.setuptools.dynamic]
-version = {attr = "crit.__version__"}
+version = {attr = "crit.version.__version__"}
