@@ -678,6 +678,8 @@ function run_test_legacy {
 
 ${CRIT} --version
 
+python3 "${CRIT_TEST_DIR}/crit_explore_tests.py"
+
 gen_imgs
 run_test1
 run_test2
