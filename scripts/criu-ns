@@ -310,7 +310,7 @@ def wrap_dump():
     return _wait_for_process_status(criu_pid)
 
 
-def show_usage():
+def show_usage(stream):
     print("""
 Usage:
   {0} dump|pre-dump -t PID [<options>]
@@ -322,17 +322,17 @@ Usage:
   pre-dump       pre-dump task(s) minimizing their frozen time
   restore        restore a process/tree
   check          checks whether the kernel support is up-to-date
-""".format(sys.argv[0]))
+""".format(sys.argv[0]), file=stream)
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
-        show_usage()
+        show_usage(sys.stderr)
         sys.exit(1)
 
     action = sys.argv[1]
     if action in ['-h', '--help']:
-        show_usage()
+        show_usage(sys.stdout)
         sys.exit(0)
     if action == 'restore':
         res = wrap_restore()
@@ -341,7 +341,7 @@ if __name__ == "__main__":
     elif action == 'check':
         run_criu(sys.argv[1:])
     else:
-        print('Unsupported action {} for criu-ns'.format(action))
+        print('Unsupported action {} for criu-ns'.format(action), file=sys.stderr)
         res = -1
 
     sys.exit(res)
