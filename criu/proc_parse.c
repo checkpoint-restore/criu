@@ -2074,6 +2074,21 @@ static int parse_fdinfo_pid_s(int pid, int fd, int type, void *arg)
 			entry_met = true;
 			continue;
 		}
+		if (fdinfo_field(str, "eventfd-semaphore")) {
+			EventfdFileEntry *efd = arg;
+			int semaphore;
+
+			if (type != FD_TYPES__EVENTFD)
+				goto parse_err;
+			ret = sscanf(str, "eventfd-semaphore: %d", &semaphore);
+			if (ret != 1)
+				goto parse_err;
+			efd->semaphore = !!semaphore;
+			efd->has_semaphore = true;
+
+			entry_met = true;
+			continue;
+		}
 		if (fdinfo_field(str, "clockid")) {
 			TimerfdEntry *tfe = arg;
 
