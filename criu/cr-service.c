@@ -235,6 +235,7 @@ int send_criu_rpc_script(enum script_actions act, char *name, int sk, int fd)
 
 	if (req->type != CRIU_REQ_TYPE__NOTIFY || !req->notify_success) {
 		pr_err("RPC client reported script error\n");
+		criu_req__free_unpacked(req, NULL);
 		return -1;
 	}
 
@@ -265,6 +266,7 @@ int exec_rpc_query_external_files(char *name, int sk)
 
 	if (req->type != CRIU_REQ_TYPE__NOTIFY || !req->notify_success) {
 		pr_err("RPC client reported script error\n");
+		criu_req__free_unpacked(req, NULL);
 		return -1;
 	}
 
