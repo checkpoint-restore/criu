@@ -18,6 +18,8 @@ RUN apt-get source libmnl nftables && \
         echo "Libs.private: $dependency_libs" >> "$(pkg-config --variable=pcfiledir libnftables)/libnftables.pc")
 
 ARG PLUGINS=
+RUN case " $PLUGINS " in *" amdgpu "*) apt-get install -y --no-install-recommends libdrm-dev ;; esac
+
 COPY . /criu
 WORKDIR /criu
 RUN make mrproper PLUGINS= && \

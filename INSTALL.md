@@ -71,6 +71,13 @@ Use `make static LIBC=musl PLUGINS=cuda` for a fully static binary. It
 uses the `cuda-checkpoint` utility and cannot load `libcuda.so.1` for the
 Driver API or `cuda_plugin.device-map`.
 
+Use `make static PLUGINS=amdgpu` for the AMDGPU plugin, or
+`make static PLUGINS="amdgpu cuda"` for both GPU plugins. The default
+glibc build uses the static archives from Debian's `libdrm-dev` package.
+Native musl builds with AMDGPU need the libdrm headers, `libdrm.a` and
+`libdrm_amdgpu.a`. The Alpine container builds the two archives from
+the distribution source matching its installed libdrm package.
+
 ## Installing CRIU from source code
 
 Once CRIU is built one can easily setup the complete CRIU package

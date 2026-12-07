@@ -7,6 +7,9 @@ RUN /tmp/apk-packages.sh && apk add --no-cache \
         pcre2-static util-linux-static
 
 ARG PLUGINS=
+COPY scripts/build/static/libdrm.sh /tmp/libdrm.sh
+RUN case " $PLUGINS " in *" amdgpu "*) /tmp/libdrm.sh ;; esac
+
 COPY . /criu
 WORKDIR /criu
 # Alpine's libnftables.pc omits the private dependencies of libnftables.a.
