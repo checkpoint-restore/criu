@@ -209,6 +209,22 @@ class test:
 
         print('Success')
 
+    def bad_keep_open(self):
+        print('Try to send a DUMP request with keep_open')
+
+        # keep_open is not allowed for DUMP, criu has to answer
+        # with an error instead of closing the connection
+        req = self.get_base_req()
+        req.type = rpc.DUMP
+        req.keep_open = True
+
+        self.send_req(req)
+        resp = self.recv_resp()
+
+        self.check_resp(resp, rpc.EMPTY, None, "Bad keep_open req")
+
+        print('Success')
+
     def run(self):
         self.no_process()
         self.process_exists()
@@ -217,6 +233,7 @@ class test:
         self.bad_request()
         self.child_first_err()
         self.swrk_first_err()
+        self.bad_keep_open()
 
 
 t = test()
