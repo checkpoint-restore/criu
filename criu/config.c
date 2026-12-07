@@ -60,8 +60,7 @@ static bool only_space_or_comment(const char *s)
 int parse_statement(int i, char *line, char **configuration)
 {
 	cleanup_free char *input = NULL;
-	int offset = 0, len = 0;
-	bool quoted = false;
+	int offset = 0, len;
 	char *tmp_string;
 
 	/*
@@ -86,7 +85,7 @@ int parse_statement(int i, char *line, char **configuration)
 		offset++;
 
 	/* Ignore empty line */
-	if (line[offset] == '\n')
+	if (!line[offset] || line[offset] == '\n')
 		return i;
 
 	/* Ignore line starting with a comment */
@@ -103,13 +102,15 @@ int parse_statement(int i, char *line, char **configuration)
 	if ((tmp_string = strchr(input, '\n')))
 		tmp_string[0] = 0;
 
-	if ((tmp_string = strpbrk(input, " \t"))) {
+	if ((tmp_string = strpbrk(input, " \t\r\v\f#"))) {
 		configuration[i] = xzalloc(tmp_string - input + strlen("--") + 1);
 		if (unlikely(!configuration[i]))
 			return -1;
 		memcpy(configuration[i], "--", strlen("--"));
 		memcpy(configuration[i] + strlen("--"), input, tmp_string - input);
 		configuration[i][tmp_string - input + strlen("--")] = 0;
+		if (*tmp_string == '#')
+			return i + 1;
 		/* Go to the next character */
 		offset += tmp_string - input + 1;
 		i++;
@@ -131,7 +132,6 @@ int parse_statement(int i, char *line, char **configuration)
 		char *quote_start;
 		int quote_offset;
 
-		quoted = true;
 		/* Move by one to skip the leading quote. */
 		offset++;
 		quote_start = input + offset;
@@ -157,7 +157,6 @@ int parse_statement(int i, char *line, char **configuration)
 				xfree(configuration[i]);
 				return -1;
 			}
-			offset = 0;
 			goto out;
 		}
 
@@ -180,8 +179,6 @@ int parse_statement(int i, char *line, char **configuration)
 			}
 			memcpy(configuration[i], quote_start, quote_offset - offset);
 			configuration[i][quote_offset - offset] = 0;
-			/* We skipped one additional quote */
-			offset++;
 			if (!only_space_or_comment(tmp_string + 1)) {
 				pr_err("Unsupported configuration file format. Please consult man page criu(8)\n");
 				xfree(configuration[i - 1]);
@@ -196,76 +193,40 @@ int parse_statement(int i, char *line, char **configuration)
 			return -1;
 		}
 	} else {
-		/* Does not start with a quote. */
-		if (unlikely(asprintf(&configuration[i], "%s", input + offset) == -1)) {
+		char *value = input + offset;
+		char *end = value;
+
+		while (*end && *end != '#' && !isspace((unsigned char)*end))
+			end++;
+		if (!only_space_or_comment(end)) {
+			pr_err("Unsupported configuration file format. Please consult man page criu(8)\n");
 			xfree(configuration[i - 1]);
 			return -1;
 		}
 
-		if ((tmp_string = strchr(input + offset, ' ')))
-			offset = tmp_string - (input + offset);
-		else
-			offset = 0;
+		*end = 0;
+		configuration[i] = xstrdup(value);
+		if (unlikely(!configuration[i])) {
+			xfree(configuration[i - 1]);
+			return -1;
+		}
 	}
 
 	len = strlen(configuration[i]);
 	if (strstr(configuration[i], "\\\"")) {
 		/* We found an escaped quote. Skip the backslash. */
-		cleanup_free char *tmp = NULL;
-		int skipped = 0;
-		int start = 0;
 		int dest = 0;
 		int j;
 
-		tmp = xzalloc(len);
-		if (tmp == NULL)
-			return -1;
-
-		for (j = start; j < len; j++) {
-			if (configuration[i][j] == '\\' && j + 1 < len && configuration[i][j + 1] == '"') {
-				skipped++;
+		for (j = 0; j < len; j++) {
+			if (configuration[i][j] == '\\' && j + 1 < len && configuration[i][j + 1] == '"')
 				continue;
-			}
-			tmp[dest++] = configuration[i][j];
+			configuration[i][dest++] = configuration[i][j];
 		}
-		memcpy(configuration[i], tmp, strlen(tmp));
-		configuration[i][strlen(tmp)] = 0;
-
-		/* Account for skipped backslashes. */
-		offset += skipped + 1;
-		len -= skipped;
+		configuration[i][dest] = 0;
 	}
 
 out:
-	/*
-	 * A quoted value is complete at this point: anything after the
-	 * closing quote has already been checked above, and '#' or spaces
-	 * inside the quotes are part of the value.
-	 */
-	if (quoted)
-		return i + 1;
-
-	/* Remove potential comments at the end */
-	if ((tmp_string = strstr(configuration[i], "#")) || (tmp_string = strstr(configuration[i], " #")))
-		tmp_string[0] = 0;
-
-	/* Check for unsupported configuration file entries */
-	if (strchr(configuration[i] + offset, ' ')) {
-		int j;
-		len = strlen(configuration[i] + offset);
-		for (j = 0; j < len - 1; j++) {
-			if (!isspace(configuration[i][offset + j])) {
-				pr_err("Unsupported configuration file format. Please consult man page criu(8)\n");
-				xfree(configuration[i - 1]);
-				xfree(configuration[i]);
-				return -1;
-			}
-		}
-	}
-
-	if ((tmp_string = strchr(configuration[i] + offset, ' ')))
-		tmp_string[0] = 0;
-
 	return i + 1;
 }
 

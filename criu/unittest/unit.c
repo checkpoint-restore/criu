@@ -710,11 +710,24 @@ int main(int argc, char *argv[], char *envp[])
 	i = parse_statement(0, "\n", configuration);
 	assert(i == 0);
 
+	i = parse_statement(0, " \t\r\v\f", configuration);
+	assert(i == 0);
+
 	i = parse_statement(0, "# comment\n", configuration);
 	assert(i == 0);
 
 	i = parse_statement(0, "#comment\n", configuration);
 	assert(i == 0);
+
+	i = parse_statement(0, "tcp-close#comment\n", configuration);
+	assert(i == 1);
+	assert(!strcmp(configuration[0], "--tcp-close"));
+	free(configuration[0]);
+
+	i = parse_statement(0, "tcp-close \t#comment\n", configuration);
+	assert(i == 1);
+	assert(!strcmp(configuration[0], "--tcp-close"));
+	free(configuration[0]);
 
 	i = parse_statement(0, "tcp-close #comment\n", configuration);
 	assert(i == 1);
@@ -756,6 +769,44 @@ int main(int argc, char *argv[], char *envp[])
 	assert(i == 2);
 	assert(!strcmp(configuration[0], "--verbosity"));
 	assert(!strcmp(configuration[1], "4"));
+
+	i = parse_statement(0, "file-validation filesize\t\n", configuration);
+	assert(i == 2);
+	assert(!strcmp(configuration[0], "--file-validation"));
+	assert(!strcmp(configuration[1], "filesize"));
+	free(configuration[0]);
+	free(configuration[1]);
+
+	i = parse_statement(0, "verbosity 4 \t \r\n", configuration);
+	assert(i == 2);
+	assert(!strcmp(configuration[0], "--verbosity"));
+	assert(!strcmp(configuration[1], "4"));
+	free(configuration[0]);
+	free(configuration[1]);
+
+	i = parse_statement(0, "verbosity 4\t #comment\n", configuration);
+	assert(i == 2);
+	assert(!strcmp(configuration[0], "--verbosity"));
+	assert(!strcmp(configuration[1], "4"));
+	free(configuration[0]);
+	free(configuration[1]);
+
+	i = parse_statement(0, "verbosity\v \f4\r\n", configuration);
+	assert(i == 2);
+	assert(!strcmp(configuration[0], "--verbosity"));
+	assert(!strcmp(configuration[1], "4"));
+	free(configuration[0]);
+	free(configuration[1]);
+
+	i = parse_statement(0, "log-file a\\\"b\t#comment\n", configuration);
+	assert(i == 2);
+	assert(!strcmp(configuration[0], "--log-file"));
+	assert(!strcmp(configuration[1], "a\"b"));
+	free(configuration[0]);
+	free(configuration[1]);
+
+	i = parse_statement(0, "verbosity 4\tno-comment\n", configuration);
+	assert(i == -1);
 
 	i = parse_statement(0, "verbosity 4 no-comment\n", configuration);
 	assert(i == -1);
