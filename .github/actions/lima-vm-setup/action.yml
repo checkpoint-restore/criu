@@ -14,6 +14,8 @@ runs:
   steps:
   - name: Install Lima
     uses: lima-vm/lima-actions/setup@55627e31b78637bf254a8b2a14da8ea7d12564e5 # v1
+    env:
+      CURL_HOME: ${{ github.action_path }}
   - name: Cache Lima images
     uses: actions/cache@v6
     with:
