@@ -1242,6 +1242,8 @@ static int dump_zombies(void)
 			} else if (fill_zombies_pids(item->parent))
 				goto err;
 		}
+		/* A zombie never goes through dump_one_task(), which sets this for live tasks. */
+		item->threads[0].ns[0].virt = vpid(item);
 
 		pr_info("Obtaining zombie stat ... \n");
 		if (parse_pid_stat(vpid(item), &pps_buf) < 0)
