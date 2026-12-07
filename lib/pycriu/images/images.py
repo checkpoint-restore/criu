@@ -169,9 +169,9 @@ class entry_handler:
         Same as dump(), but doesn't take file-like object and just
         returns a string.
         """
-        f = io.BytesIO('')
+        f = io.BytesIO(b'')
         self.dump(entries, f)
-        return f.read()
+        return f.getvalue()
 
     def count(self, f):
         """
@@ -230,9 +230,9 @@ class pagemap_handler:
             pbuff = pb.pagemap_entry()
 
     def dumps(self, entries):
-        f = io.BytesIO('')
+        f = io.BytesIO(b'')
         self.dump(entries, f)
-        return f.read()
+        return f.getvalue()
 
     def count(self, f):
         return entry_handler(None).count(f) - 1
@@ -299,9 +299,9 @@ class ghost_file_handler:
             write_base64_data(f, item['extra'])
 
     def dumps(self, entries):
-        f = io.BytesIO('')
+        f = io.BytesIO(b'')
         self.dump(entries, f)
-        return f.read()
+        return f.getvalue()
 
 
 # In following extra handlers we use base64 encoding
