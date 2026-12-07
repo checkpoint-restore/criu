@@ -1139,13 +1139,18 @@ static int chk_keepopen_req(CriuReq *msg)
 
 /*
  * A bad keep_open request is a protocol error, not a failed syscall,
- * so log it without errno before replying to the client.
+ * so log it without errno before replying to the client. The request
+ * handlers have not set up the first error yet when this is the first
+ * request on the connection, so do it here to put the message into
+ * cr_errmsg.
  */
 static int chk_keepopen_req_reply(int sk, CriuReq *msg)
 {
 	if (!chk_keepopen_req(msg))
 		return 0;
 
+	if (log_keep_err())
+		pr_perror("Can't tune log");
 	pr_err("RPC error: Bad keep_open req\n");
 	send_criu_err_resp(sk);
 	return -1;
@@ -1501,7 +1506,7 @@ more:
 		goto err;
 	}
 
-	if (chk_keepopen_req(msg))
+	if (chk_keepopen_req_reply(sk, msg))
 		goto err;
 
 	switch (msg->type) {
