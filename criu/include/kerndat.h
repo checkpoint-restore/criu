@@ -98,6 +98,8 @@ struct kerndat_s {
 	bool has_statmount_by_fd;
 	/* PMD-mapped THP size, zero if hpage_pmd_size is not available */
 	unsigned long thp_pmd_size;
+	bool has_so_passpidfd;
+	bool has_pidfd_get_info;
 };
 
 extern struct kerndat_s kdat;
