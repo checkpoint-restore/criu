@@ -143,11 +143,19 @@ static void set_resp_err(CriuResp *resp)
 	resp->cr_errmsg = log_first_err();
 }
 
+/*
+ * The errors sent from here are protocol errors, not failed syscalls,
+ * so log them without errno. The first request on a connection may get
+ * here before any request handler has set up the first error, so do it
+ * here to put the message into cr_errmsg.
+ */
 static void send_criu_err(int sk, char *msg)
 {
 	CriuResp resp = CRIU_RESP__INIT;
 
-	pr_perror("RPC error: %s", msg);
+	if (log_keep_err())
+		pr_perror("Can't tune log");
+	pr_err("RPC error: %s\n", msg);
 
 	resp.type = CRIU_REQ_TYPE__EMPTY;
 	resp.success = false;
