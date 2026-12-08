@@ -128,6 +128,7 @@ message thread_core_entry {
 	optional uint32			personality	= 18 [(criu).hex = true];
 	optional uint32			mce_kill_policy	= 19;
 	optional sched_attr_entry	sched_attr	= 23;
+	optional uint32			ioprio		= 20 [(criu).hex = true];
 }
 
 message task_rlimits_entry {
