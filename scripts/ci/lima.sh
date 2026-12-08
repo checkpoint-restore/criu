@@ -180,17 +180,20 @@ fedora-non-root-test() {
 	./test/zdtm.py run \
 		-t zdtm/static/env00 \
 		-t zdtm/static/pthread00 \
+		-t zdtm/static/coredump_filter \
 		-f h --rootless
 
 	# Run it as root with '--rootless'
 	sudo ./test/zdtm.py run \
 		-t zdtm/static/env00 \
 		-t zdtm/static/pthread00 \
+		-t zdtm/static/coredump_filter \
 		-f h
-	sudo chmod 777 test/dump/zdtm/static/{env00,pthread00}
+	sudo chmod 777 test/dump/zdtm/static/{env00,pthread00,coredump_filter}
 	sudo ./test/zdtm.py run \
 		-t zdtm/static/env00 \
 		-t zdtm/static/pthread00 \
+		-t zdtm/static/coredump_filter \
 		-f h --rootless
 
 	# Run it as non-root in a user namespace.  Since
