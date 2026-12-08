@@ -148,6 +148,16 @@ static void log_note_err(char *msg)
 	}
 }
 
+/*
+ * Forget the error kept by log_keep_err(), so that the next request
+ * served on a keep_open connection reports its own first error.
+ */
+void log_reset_first_err(void)
+{
+	if (first_err)
+		first_err->s[0] = '\0';
+}
+
 char *log_first_err(void)
 {
 	if (!first_err)
