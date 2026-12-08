@@ -171,7 +171,7 @@ class test:
         self.send_req(req)
         resp = self.recv_resp()
 
-        self.check_resp(resp, rpc.EMPTY, None)
+        self.check_resp(resp, rpc.EMPTY, None, "RPC error: Invalid req\n")
 
         print('Success')
 
@@ -240,6 +240,26 @@ class test:
 
         print('Success')
 
+    def bad_req_seq(self):
+        print('Try to send a request other than DUMP after a PRE_DUMP')
+
+        req = self.get_base_req()
+        req.type = rpc.PRE_DUMP
+        req.opts.network_lock = rpc.SKIP
+        self.send_req(req)
+        resp = self.recv_resp()
+        if not resp.success:
+            raise Exception('Self pre-dump failed')
+
+        req = self.get_base_req()
+        req.type = rpc.CHECK
+        self.s.send(req.SerializeToString())
+        resp = self.recv_resp()
+
+        self.check_resp(resp, rpc.EMPTY, None, "RPC error: Bad req seq\n")
+
+        print('Success')
+
     def run(self):
         self.no_process()
         self.process_exists()
@@ -250,6 +270,7 @@ class test:
         self.swrk_first_err()
         self.bad_keep_open()
         self.bad_ps_port()
+        self.bad_req_seq()
 
 
 t = test()
