@@ -123,11 +123,12 @@ bool handle_vma_plugin(int *fd, struct stat *stat)
 }
 
 static void __parse_vmflags(char *buf, u32 *flags, u64 *madv, int *io_pf,
-			    int *shstk, bool *no_ac)
+			    int *shstk, bool *no_ac, bool *uffd)
 {
 	char *tok;
 
 	*no_ac = true;
+	*uffd = false;
 	if (!buf[0])
 		return;
 
@@ -178,6 +179,10 @@ static void __parse_vmflags(char *buf, u32 *flags, u64 *madv, int *io_pf,
 		if (_vmflag_match(tok, "ac"))
 			*no_ac = false;
 
+		/* The mapping is registered with userfaultfd */
+		if (_vmflag_match(tok, "um") || _vmflag_match(tok, "uw"))
+			*uffd = true;
+
 		/*
 		 * Anything else is just ignored.
 		 */
@@ -190,8 +195,9 @@ void parse_vmflags(char *buf, u32 *flags, u64 *madv, int *io_pf)
 {
 	int shstk = 0;
 	bool no_ac = false;
+	bool uffd = false;
 
-	__parse_vmflags(buf, flags, madv, io_pf, &shstk, &no_ac);
+	__parse_vmflags(buf, flags, madv, io_pf, &shstk, &no_ac, &uffd);
 }
 
 static void parse_vma_vmflags(char *buf, struct vma_area *vma_area)
@@ -199,9 +205,13 @@ static void parse_vma_vmflags(char *buf, struct vma_area *vma_area)
 	int io_pf = 0;
 	int shstk = 0;
 	bool no_ac = false;
+	bool uffd = false;
 
 	__parse_vmflags(buf, &vma_area->e->flags, &vma_area->e->madv, &io_pf,
-			&shstk, &no_ac);
+			&shstk, &no_ac, &uffd);
+
+	if (uffd)
+		vma_area->e->status |= VMA_UFFD;
 
 	if (shstk)
 		vma_area->e->status |= VMA_AREA_SHSTK;
@@ -752,6 +762,14 @@ err_bogus_mapfile:
 static int vma_list_add(struct vma_area *vma_area, struct vm_area_list *vma_area_list, unsigned long *prev_end,
 			struct vma_file_info *vfi, struct vma_file_info *prev_vfi)
 {
+	if (vma_area->e->status & VMA_UFFD) {
+		/* Pages of a uffd-tracked mapping may not be in memory yet */
+		pr_err("Mapping %016" PRIx64 "-%016" PRIx64 " is tracked by userfaultfd, "
+		       "its pages may not be in memory yet (unfinished lazy restore?)\n",
+		       vma_area->e->start, vma_area->e->end);
+		return -1;
+	}
+
 	if (vma_area->e->status & VMA_EXT_PLUGIN) {
 		/* Unsupported VMAs that provide special plugins for
 		 * backup can be treated as regular VMAs and criu
