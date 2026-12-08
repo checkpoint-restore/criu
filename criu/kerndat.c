@@ -649,6 +649,18 @@ static int kerndat_loginuid(void)
 	return 0;
 }
 
+static void kerndat_has_coredump_filter(void)
+{
+	if (access("/proc/self/coredump_filter", R_OK)) {
+		/* No such file: CONFIG_ELF_CORE disabled */
+		if (errno != ENOENT)
+			pr_pwarn("Unable to access /proc/self/coredump_filter");
+		return;
+	}
+
+	kdat.has_coredump_filter = true;
+}
+
 static int kerndat_iptables_has_xtlocks(void)
 {
 	int fd;
@@ -2135,6 +2147,8 @@ int kerndat_init(void)
 	}
 	if (!ret)
 		kerndat_thp_pmd_size();
+	if (!ret)
+		kerndat_has_coredump_filter();
 	/* Needs kdat.compat_cr filled before */
 	if (!ret && kerndat_vdso_fill_symtable()) {
 		pr_err("kerndat_vdso_fill_symtable failed when initializing kerndat.\n");

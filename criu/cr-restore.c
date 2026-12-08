@@ -611,6 +611,32 @@ static int prepare_oom_score_adj(int value)
 	return ret;
 }
 
+static int prepare_coredump_filter(unsigned int value)
+{
+	char buf[16];
+	int fd, len, exit_code = -1;
+
+	len = snprintf(buf, sizeof(buf), "%#x", value);
+	if (len >= sizeof(buf)) {
+		pr_err("coredump_filter value %#x is too long\n", value);
+		return -1;
+	}
+
+	fd = __open_proc(PROC_SELF, ENOENT, O_WRONLY, "coredump_filter");
+	if (fd < 0)
+		return -1;
+
+	if (write(fd, buf, len) != len) {
+		pr_perror("Write %s to /proc/self/coredump_filter failed", buf);
+		goto err;
+	}
+
+	exit_code = 0;
+err:
+	close(fd);
+	return exit_code;
+}
+
 static int prepare_proc_misc(pid_t pid, TaskCoreEntry *tc, struct task_restore_args *args)
 {
 	int ret;
@@ -633,6 +659,10 @@ static int prepare_proc_misc(pid_t pid, TaskCoreEntry *tc, struct task_restore_a
 	/* oom_score_adj is not critical: only log errors */
 	if (tc->has_oom_score_adj && tc->oom_score_adj != 0)
 		prepare_oom_score_adj(tc->oom_score_adj);
+
+	/* coredump_filter is not critical: only warn on errors */
+	if (tc->has_coredump_filter && prepare_coredump_filter(tc->coredump_filter))
+		pr_warn("Unable to restore coredump_filter of task %d, continuing\n", pid);
 
 	return 0;
 }
