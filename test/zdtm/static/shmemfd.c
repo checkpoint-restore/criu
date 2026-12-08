@@ -39,8 +39,15 @@ int main(int argc, char *argv[])
 	fd = open(path, O_RDWR | O_LARGEFILE);
 	if (fd < 0)
 		err(1, "Can't open %s", path);
-	ftruncate(fd, 0);
 	munmap(addr, PAGE_SIZE);
+
+	/*
+	 * Write inside the existing page before setting O_APPEND: newer
+	 * kernels seal shared anonymous files against growing and shrinking,
+	 * so neither ftruncate() nor an append past EOF is allowed.
+	 */
+	if (write(fd, "hello", 5) != 5)
+		err(1, "write error");
 
 	if (fcntl(fd, F_SETFL, O_APPEND) < 0)
 		err(1, "Can't get fl flags");
@@ -53,9 +60,6 @@ int main(int argc, char *argv[])
 
 	if (fstatfs(fd, &statfs1) < 0)
 		err(1, "statfs issue");
-
-	if (write(fd, "hello", 5) != 5)
-		err(1, "write error");
 
 	pos1 = 3;
 	if (lseek(fd, pos1, SEEK_SET) < 0)
