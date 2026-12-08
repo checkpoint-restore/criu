@@ -484,13 +484,30 @@ static int restore_dumpable_flag(MmEntry *mme)
 
 static void restore_sched_info(struct rst_sched_param *p)
 {
-	struct sched_param param;
+	struct cr_sched_attr attr = {
+		.size = sizeof(attr),
+		.sched_policy = p->policy & ~SCHED_RESET_ON_FORK,
+		.sched_flags = p->flags,
+		.sched_nice = p->nice,
+		.sched_priority = p->prio,
+		.sched_runtime = p->runtime,
+		.sched_deadline = p->deadline,
+		.sched_period = p->period,
+		.sched_util_min = p->util_min,
+		.sched_util_max = p->util_max,
+	};
+	long ret;
 
 	pr_info("Restoring scheduler params %d.%d.%d\n", p->policy, p->nice, p->prio);
 
+	if (p->policy & SCHED_RESET_ON_FORK)
+		attr.sched_flags |= SCHED_FLAG_RESET_ON_FORK;
+
+	/* RT tasks keep a nice value too, and sched_setattr() only sets it for fair ones. */
 	sys_setpriority(PRIO_PROCESS, 0, p->nice);
-	param.sched_priority = p->prio;
-	sys_sched_setscheduler(0, p->policy, &param);
+	ret = sys_sched_setattr(0, &attr, 0);
+	if (ret)
+		pr_warn("Can't restore sched policy %d: %ld\n", attr.sched_policy, ret);
 }
 
 static void restore_rlims(struct task_restore_args *ta)
@@ -665,8 +682,6 @@ static int restore_thread_common(struct thread_restore_args *args)
 
 	if (restore_robust_futex(args))
 		return -1;
-
-	restore_sched_info(&args->sp);
 
 	if (restore_nonsigframe_gpregs(&args->gpregs))
 		return -1;
@@ -860,6 +875,8 @@ __visible long __export_restore_thread(struct thread_restore_args *args)
 
 	if (restore_thread_common(args))
 		goto core_restore_end;
+
+	restore_sched_info(&args->sp);
 
 	ret = sys_prctl(PR_SET_NAME, (unsigned long)&args->comm, 0, 0, 0);
 	if (ret) {
@@ -2903,6 +2920,9 @@ __visible long __export_restore_task(struct task_restore_args *args)
 		if (fd >= 0)
 			sys_close(fd);
 	}
+
+	/* Only now that the threads exist: a SCHED_DEADLINE task can't clone. */
+	restore_sched_info(&args->t->sp);
 
 	restore_rlims(args);
 

@@ -30,4 +30,34 @@ struct _clone_args {
 	__aligned_u64 set_tid;
 	__aligned_u64 set_tid_size;
 };
+#ifndef SCHED_DEADLINE
+#define SCHED_DEADLINE 6
+#endif
+#ifndef SCHED_EXT
+#define SCHED_EXT 7
+#endif
+#ifndef SCHED_FLAG_RESET_ON_FORK
+#define SCHED_FLAG_RESET_ON_FORK 0x01
+#endif
+#ifndef SCHED_FLAG_UTIL_CLAMP_MIN
+#define SCHED_FLAG_UTIL_CLAMP_MIN 0x20
+#define SCHED_FLAG_UTIL_CLAMP_MAX 0x40
+#endif
+/* What sched_getattr() reports for a task that never set a clamp. */
+#define CR_UCLAMP_MAX 1024
+
+/* struct sched_attr from linux/sched/types.h, under our own name as newer glibc defines it too. */
+struct cr_sched_attr {
+	__u32 size;
+	__u32 sched_policy;
+	__u64 sched_flags;
+	__s32 sched_nice;
+	__u32 sched_priority;
+	__u64 sched_runtime;
+	__u64 sched_deadline;
+	__u64 sched_period;
+	__u32 sched_util_min;
+	__u32 sched_util_max;
+};
+
 #endif /* __CR_SCHED_H__ */
