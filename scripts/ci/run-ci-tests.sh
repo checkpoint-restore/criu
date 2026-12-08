@@ -518,6 +518,9 @@ run_non_shardable_tests() {
 	# action script testing
 	make -C test/others/action-script run
 
+	# zdtm CLI option validation testing
+	make -C test/others/zdtm-cli run
+
 	# Skip all further tests when running with GCOV=1
 	# The one test which currently cannot handle GCOV testing is
 	# compel/test. Probably because the GCOV Makefile infrastructure

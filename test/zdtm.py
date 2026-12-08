@@ -7,6 +7,7 @@ import errno
 import fcntl
 import glob
 import linecache
+import math
 import mmap
 import os
 import random
@@ -1944,8 +1945,44 @@ def sbs(what):
 # Main testing entity -- dump (probably with pre-dumps) and restore
 #
 def iter_parm(opt, dflt):
-    x = ((opt or str(dflt)) + ":0").split(':')
-    return (range(0, int(x[0])), float(x[1]))
+    if opt is None:
+        return (range(0, dflt), 0.0)
+    if not opt or not opt.strip():
+        raise ValueError("value cannot be empty")
+    parts = opt.split(':')
+    if len(parts) > 2:
+        raise ValueError("expected n[:pause], got %r" % (opt,))
+    if not parts[0].strip():
+        raise ValueError("missing count in %r" % (opt,))
+    try:
+        count = int(parts[0])
+    except ValueError:
+        raise ValueError("invalid count %r" % (parts[0],)) from None
+    if count < 0:
+        raise ValueError("count must be >= 0, got %d" % (count,))
+    if len(parts) == 2:
+        if not parts[1].strip():
+            raise ValueError("missing pause in %r" % (opt,))
+        try:
+            pause = float(parts[1])
+        except ValueError:
+            raise ValueError("invalid pause %r" % (parts[1],)) from None
+        if not math.isfinite(pause) or pause < 0:
+            raise ValueError("pause must be finite and >= 0, got %r" % (parts[1],))
+    else:
+        pause = 0.0
+    return (range(0, count), pause)
+
+
+def iter_arg(dflt):
+    def parse(val):
+        try:
+            iter_parm(val, dflt)
+        except ValueError as err:
+            raise argparse.ArgumentTypeError(str(err))
+        return val
+
+    return parse
 
 
 def cr(cr_api, test, opts):
@@ -3103,7 +3140,9 @@ def get_cli_args():
     rp.add_argument("--empty-ns",
                     help="Restore tests in empty net namespace",
                     action='store_true')
-    rp.add_argument("--pre", help="Do some pre-dumps before dump (n[:pause])")
+    rp.add_argument("--pre",
+                    type=iter_arg(0),
+                    help="Do some pre-dumps before dump (n[:pause])")
     rp.add_argument("--snaps",
                     help="Instead of pre-dumps do full dumps",
                     action='store_true')
@@ -3123,6 +3162,7 @@ def get_cli_args():
                     help="Check that --leave-stopped option stops ps tree.",
                     action='store_true')
     rp.add_argument("--iters",
+                    type=iter_arg(1),
                     help="Do CR cycle several times before check (n[:pause])")
     rp.add_argument("--fault", help="Test fault injection")
     rp.add_argument(
