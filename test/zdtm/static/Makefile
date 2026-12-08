@@ -43,6 +43,7 @@ TST_NOFILE	:=				\
 		sched_policy00			\
 		sched_deadline00		\
 		sched_attr00			\
+		ioprio00			\
 		socket_listen			\
 		socket_listen6			\
 		socket_listen4v6		\
@@ -685,6 +686,7 @@ unlink_mmap03:		CFLAGS += -DZDTM_UNLINK_MMAP_TASKS
 pthread00:		LDLIBS += -pthread
 sched_deadline00:	LDLIBS += -pthread
 sched_attr00:		LDLIBS += -pthread
+ioprio00:		LDLIBS += -pthread
 pthread00-pac:		CFLAGS += ${PAC_CFLAGS}
 pthread00-pac:		LDLIBS += -pthread
 pthread01:		LDLIBS += -pthread
