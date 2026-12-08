@@ -5,6 +5,7 @@
 #include <sys/types.h>
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include <string.h>
 #include <ctype.h>
@@ -1076,6 +1077,37 @@ int parse_pid_oom_score_adj(pid_t pid, int *err)
 
 out:
 	*err = -1;
+	return 0;
+}
+
+int parse_pid_coredump_filter(pid_t pid, unsigned int *filter)
+{
+	char str[16], *end;
+	unsigned long value;
+	ssize_t num;
+	int fd;
+
+	fd = open_proc(pid, "coredump_filter");
+	if (fd < 0)
+		return -1;
+
+	num = read(fd, str, sizeof(str) - 1);
+	if (num < 0) {
+		pr_perror("Unable to read /proc/%d/coredump_filter", pid);
+		close(fd);
+		return -1;
+	}
+	close(fd);
+	str[num] = '\0';
+
+	errno = 0;
+	value = strtoul(str, &end, 16);
+	if (errno == ERANGE || value > UINT_MAX || end == str || (*end != '\n' && *end != '\0')) {
+		pr_err("Unable to parse /proc/%d/coredump_filter: %s\n", pid, str);
+		return -1;
+	}
+	*filter = value;
+
 	return 0;
 }
 

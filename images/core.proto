@@ -70,6 +70,7 @@ message task_core_entry {
 	optional uint32			membarrier_registration_mask	= 22 [(criu).hex = true];
 
 	optional uint32			fdsize		= 23;
+	optional uint32			coredump_filter	= 24 [(criu).hex = true];
 }
 
 message task_kobj_ids_entry {
