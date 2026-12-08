@@ -25,6 +25,7 @@
 #include "images/mm.pb-c.h"
 #include "images/creds.pb-c.h"
 #include "images/core.pb-c.h"
+#include "sched.h"
 #include "images/file-lock.pb-c.h"
 #include "images/rlimit.pb-c.h"
 #include "images/siginfo.pb-c.h"
@@ -156,6 +157,67 @@ err:
 	return ret;
 }
 
+/*
+ * sched_getattr() reports both clamps as 0 on a kernel without uclamp, so
+ * they only mean something where the uclamp sysctls exist.
+ */
+static bool has_uclamp(void)
+{
+	static int ret = -1;
+
+	if (ret < 0)
+		ret = access("/proc/sys/kernel/sched_util_clamp_max", F_OK) == 0;
+	return ret;
+}
+
+/*
+ * The policy, priority and nice don't cover the SCHED_DEADLINE parameters,
+ * its flags or the utilization clamps, so save those too when they're set.
+ */
+static int dump_sched_attr(int pid, ThreadCoreEntry *tc)
+{
+	struct cr_sched_attr attr = {};
+	bool clamped;
+	SchedAttrEntry *sa;
+	u64 flags;
+
+	if (syscall(__NR_sched_getattr, pid, &attr, sizeof(attr), 0)) {
+		pr_perror("Can't get sched attributes for %d", pid);
+		return -1;
+	}
+
+	/* Reset-on-fork is saved in sched_policy already. */
+	flags = attr.sched_flags & ~SCHED_FLAG_RESET_ON_FORK;
+	clamped = has_uclamp() && (attr.sched_util_min || attr.sched_util_max != CR_UCLAMP_MAX);
+	if (attr.sched_policy != SCHED_DEADLINE && !flags && !clamped)
+		return 0;
+
+	sa = xmalloc(sizeof(*sa));
+	if (!sa)
+		return -1;
+	sched_attr_entry__init(sa);
+
+	if (flags) {
+		sa->has_flags = true;
+		sa->flags = flags;
+	}
+	if (attr.sched_policy == SCHED_DEADLINE) {
+		sa->has_runtime = sa->has_deadline = sa->has_period = true;
+		sa->runtime = attr.sched_runtime;
+		sa->deadline = attr.sched_deadline;
+		sa->period = attr.sched_period;
+	}
+	if (clamped) {
+		sa->has_util_min = sa->has_util_max = true;
+		sa->util_min = attr.sched_util_min;
+		sa->util_max = attr.sched_util_max;
+	}
+
+	pr_info("	dumping sched attributes for %d\n", pid);
+	tc->sched_attr = sa;
+	return 0;
+}
+
 static int dump_sched_info(int pid, ThreadCoreEntry *tc)
 {
 	int ret;
@@ -210,7 +272,7 @@ static int dump_sched_info(int pid, ThreadCoreEntry *tc)
 	tc->has_sched_nice = true;
 	tc->sched_nice = ret;
 
-	return 0;
+	return dump_sched_attr(pid, tc);
 }
 
 static int check_thread_rseq(pid_t tid, const struct parasite_check_rseq *ti_rseq)
