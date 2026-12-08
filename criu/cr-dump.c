@@ -275,6 +275,25 @@ static int dump_sched_info(int pid, ThreadCoreEntry *tc)
 	return dump_sched_attr(pid, tc);
 }
 
+static int dump_ioprio(int pid, ThreadCoreEntry *tc)
+{
+	int ret;
+
+	ret = syscall(__NR_ioprio_get, IOPRIO_WHO_PROCESS, pid);
+	if (ret < 0) {
+		pr_perror("Can't get I/O priority for %d", pid);
+		return -1;
+	}
+
+	/* 0 is the default, what a new thread starts with. */
+	if (ret) {
+		pr_info("\tdumping %#x I/O priority for %d\n", ret, pid);
+		tc->has_ioprio = true;
+		tc->ioprio = ret;
+	}
+	return 0;
+}
+
 static int check_thread_rseq(pid_t tid, const struct parasite_check_rseq *ti_rseq)
 {
 	if (!kdat.has_rseq || kdat.has_ptrace_get_rseq_conf)
@@ -787,6 +806,8 @@ int dump_thread_core(int pid, CoreEntry *core, const struct parasite_dump_thread
 		ret = get_task_futex_robust_list_compat(pid, tc);
 	if (!ret)
 		ret = dump_sched_info(pid, tc);
+	if (!ret)
+		ret = dump_ioprio(pid, tc);
 	if (!ret) {
 		core_put_tls(core, ti->tls);
 		CORE_THREAD_ARCH_INFO(core)->clear_tid_addr = encode_pointer(ti->tid_addr);

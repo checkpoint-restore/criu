@@ -676,9 +676,23 @@ static int restore_robust_futex(struct thread_restore_args *args)
 	return ret;
 }
 
+static void restore_ioprio(struct thread_restore_args *args)
+{
+	long ret;
+
+	if (!args->has_ioprio)
+		return;
+
+	ret = sys_ioprio_set(IOPRIO_WHO_PROCESS, 0, args->ioprio);
+	if (ret)
+		pr_warn("Can't restore I/O priority %#x: %ld\n", args->ioprio, ret);
+}
+
 static int restore_thread_common(struct thread_restore_args *args)
 {
 	sys_set_tid_address((int *)decode_pointer(args->clear_tid_addr));
+
+	restore_ioprio(args);
 
 	if (restore_robust_futex(args))
 		return -1;

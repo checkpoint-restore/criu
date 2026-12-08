@@ -124,6 +124,7 @@ message thread_core_entry {
 	optional uint64			timerslack_ns	= 17;
 	optional uint32			personality	= 18 [(criu).hex = true];
 	optional sched_attr_entry	sched_attr	= 19;
+	optional uint32			ioprio		= 20 [(criu).hex = true];
 }
 
 message task_rlimits_entry {

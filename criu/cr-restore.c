@@ -3671,6 +3671,11 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 			thread_args[i].timerslack_ns = tcore->thread_core->timerslack_ns;
 		}
 
+		if (tcore->thread_core->has_ioprio) {
+			thread_args[i].has_ioprio = true;
+			thread_args[i].ioprio = tcore->thread_core->ioprio;
+		}
+
 		if (tcore->thread_core->has_personality) {
 			thread_args[i].has_personality = true;
 			thread_args[i].personality = tcore->thread_core->personality;

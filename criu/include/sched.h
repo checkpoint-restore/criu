@@ -43,6 +43,10 @@ struct _clone_args {
 #define SCHED_FLAG_UTIL_CLAMP_MIN 0x20
 #define SCHED_FLAG_UTIL_CLAMP_MAX 0x40
 #endif
+#ifndef IOPRIO_WHO_PROCESS
+#define IOPRIO_WHO_PROCESS 1
+#endif
+
 /* What sched_getattr() reports for a task that never set a clamp. */
 #define CR_UCLAMP_MAX 1024
 
