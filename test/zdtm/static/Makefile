@@ -259,6 +259,7 @@ TST_NOFILE	:=				\
 		bridge				\
 		vfork00				\
 		oom_score_adj			\
+		coredump_filter			\
 		loginuid			\
 		cgroupns			\
 		cgroupns_ignore			\
