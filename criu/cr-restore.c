@@ -34,6 +34,7 @@
 
 #include "clone-noasan.h"
 #include "cr_options.h"
+#include "cr-signal.h"
 #include "servicefd.h"
 #include "image.h"
 #include "img-streamer.h"
@@ -2382,6 +2383,8 @@ skip_ns_bouncing:
 	if (restore_freezer_state())
 		pr_err("Unable to restore freezer state\n");
 
+	cr_signal_restore();
+
 	/* Detaches from processes and they continue run through sigreturn. */
 	if (finalize_restore_detach())
 		goto out_kill_network_unlocked;
@@ -2403,6 +2406,8 @@ skip_ns_bouncing:
 	ret = run_scripts(ACT_POST_RESUME);
 	if (ret != 0)
 		pr_err("Post-resume script ret code %d\n", ret);
+
+	cr_signal_restore_delayed();
 
 	if (!opts.restore_detach && !opts.exec_cmd) {
 		reap_zombies();

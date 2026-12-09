@@ -32,6 +32,9 @@
 
 #define POLL_INTERVAL_MS 20
 
+/* criu restore sends a blocked restore signal after this time even if the task still blocks it. */
+#define BLOCKED_GRACE_MS 1000
+
 /* The kernel limits the name of a memfd to 249 bytes. */
 #define DECLARATION_SIZE 256
 
@@ -62,6 +65,7 @@ struct stopped_task {
 };
 
 static LIST_HEAD(checkpoint_tasks);
+static LIST_HEAD(restore_tasks);
 
 static pid_t skipped_pid;
 
@@ -923,4 +927,140 @@ bool cr_signal_checkpoint_pending(pid_t pid, const siginfo_t *si)
 void cr_signal_checkpoint_finish(void)
 {
 	free_tasks(&checkpoint_tasks);
+}
+
+/*
+ * cr_signal_restore() runs while the restored tasks are still stopped
+ * by ptrace. The kernel delivers a signal that is sent now when the
+ * task resumes, so the handler runs before the thread that receives
+ * the signal executes other code of the task.
+ */
+void cr_signal_restore(void)
+{
+	struct cr_signal_task *task;
+	struct pstree_item *item;
+
+	if (!opts.cr_signals)
+		return;
+
+	for_each_pstree_item(item) {
+		pid_t pid = item->pid->real;
+
+		if (!task_alive(item))
+			continue;
+
+		task = task_from_declaration(pid, CR_SIGNAL_KEY_RESTORE, CR_SIGNAL_KEY_RESTORE_WAIT,
+					     CR_SIGNAL_DEFAULT_RESTORE_WAIT, false);
+		if (!task)
+			continue;
+
+		if (task->wait == 0 && !signal_blocked(pid, task->signo)) {
+			pr_info("Sending restore signal %d to %d\n", task->signo, pid);
+			if (kill(pid, task->signo))
+				pr_pwarn("Unable to send restore signal %d to %d", task->signo, pid);
+			free_task(task);
+			continue;
+		}
+
+		if (task->wait == 0)
+			pr_info("Task %d blocks restore signal %d, sending it after the task is resumed\n", pid,
+				task->signo);
+
+		/*
+		 * The task can exit during the wait and the kernel can
+		 * give its PID to another process. A pidfd keeps
+		 * referring to the restored task.
+		 */
+		if (kdat.has_pidfd_open) {
+			task->pidfd = syscall(SYS_pidfd_open, pid, 0);
+			if (task->pidfd < 0)
+				pr_pwarn("Unable to open a pidfd for %d", pid);
+		}
+
+		list_add_tail(&task->list, &restore_tasks);
+	}
+}
+
+/*
+ * cr_signal_restore_delayed() runs after the restored tasks are
+ * resumed. It returns when the longest RESTORE_WAIT is over.
+ */
+void cr_signal_restore_delayed(void)
+{
+	struct cr_signal_task *task;
+	bool interrupted = false;
+	sigset_t stop, old;
+	struct timespec start;
+
+	if (list_empty(&restore_tasks))
+		return;
+
+	/*
+	 * criu restore blocks SIGINT and SIGTERM, so its user could
+	 * not end the wait. The signals are received here, and criu
+	 * then sends the outstanding restore signals at once.
+	 */
+	sigemptyset(&stop);
+	sigaddset(&stop, SIGINT);
+	sigaddset(&stop, SIGTERM);
+	sigprocmask(SIG_BLOCK, &stop, &old);
+
+	clock_gettime(CLOCK_MONOTONIC, &start);
+
+	while (1) {
+		unsigned long elapsed = elapsed_ms(&start);
+		unsigned long next = 0;
+		struct timespec ts;
+
+		list_for_each_entry(task, &restore_tasks, list) {
+			unsigned long due = task->wait * 1000UL;
+			bool force;
+			int ret;
+
+			if (task->done)
+				continue;
+
+			if (elapsed < due && !interrupted) {
+				if (!next || due - elapsed < next)
+					next = due - elapsed;
+				continue;
+			}
+
+			/*
+			 * A task that blocks the signal for a long time
+			 * gets it as a pending signal, like a task that
+			 * blocks a signal sent with kill().
+			 */
+			force = interrupted || elapsed >= due + BLOCKED_GRACE_MS;
+
+			ret = SIGNAL_BLOCKED;
+			if (force || !signal_blocked(task->pid, task->signo))
+				ret = signal_task(task, CR_SIGNAL_KEY_RESTORE, CR_SIGNAL_KEY_RESTORE_WAIT, false, force);
+
+			if (ret == SIGNAL_BLOCKED) {
+				if (!next || POLL_INTERVAL_MS < next)
+					next = POLL_INTERVAL_MS;
+				continue;
+			}
+
+			if (ret == SIGNAL_SENT)
+				pr_info("Sent restore signal %d to %d after %lu ms\n", task->signo, task->pid, elapsed);
+			else
+				pr_info("Task %d does not request a restore signal any more\n", task->pid);
+			task->done = true;
+		}
+
+		if (!next)
+			break;
+
+		ts.tv_sec = next / 1000;
+		ts.tv_nsec = (next % 1000) * 1000000;
+		if (sigtimedwait(&stop, NULL, &ts) > 0) {
+			pr_warn("Interrupted, sending the outstanding restore signals now\n");
+			interrupted = true;
+		}
+	}
+
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	free_tasks(&restore_tasks);
 }

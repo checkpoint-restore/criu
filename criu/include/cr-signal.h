@@ -26,4 +26,7 @@ extern void cr_signal_checkpoint_seized(void);
 extern bool cr_signal_checkpoint_pending(pid_t pid, const siginfo_t *si);
 extern void cr_signal_checkpoint_finish(void);
 
+extern void cr_signal_restore(void);
+extern void cr_signal_restore_delayed(void);
+
 #endif /* __CR_SIGNAL_H__ */
