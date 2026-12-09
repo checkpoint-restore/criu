@@ -20,8 +20,7 @@ int dump_aio_ring(MmEntry *mme, struct vma_area *vma)
 	int nr = mme->n_aios;
 	AioRingEntry *re;
 
-	mme->aios = xrealloc(mme->aios, (nr + 1) * sizeof(re));
-	if (!mme->aios)
+	if (xrealloc_safe(&mme->aios, (nr + 1) * sizeof(*mme->aios)))
 		return -1;
 
 	re = xmalloc(sizeof(*re));
