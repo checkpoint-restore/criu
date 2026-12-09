@@ -512,7 +512,7 @@ static int dump_task_mm(pid_t pid, const struct proc_pid_stat *stat, const struc
 {
 	MmEntry mme = MM_ENTRY__INIT;
 	struct vma_area *vma_area;
-	int ret = -1, i = 0;
+	int ret, i = 0;
 
 	pr_info("\n");
 	pr_info("Dumping mm (pid: %d)\n", pid);
@@ -568,6 +568,7 @@ static int dump_task_mm(pid_t pid, const struct proc_pid_stat *stat, const struc
 	mme.thp_disabled = misc->thp_disabled;
 	mme.has_thp_disabled = true;
 
+	ret = -1;
 	mme.n_mm_saved_auxv = AT_VECTOR_SIZE;
 	mme.mm_saved_auxv = xmalloc(pb_repeated_size(&mme, mm_saved_auxv));
 	if (!mme.mm_saved_auxv)
