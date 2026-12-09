@@ -2836,6 +2836,11 @@ def run_tests(opts):
                 launcher.skip(t, "restore stage is required")
                 continue
 
+            if test_flag(tdesc, 'nofrozen') and opts['freezecg'] and \
+                    opts['freezecg'].split(':')[1].startswith('f'):
+                launcher.skip(t, "the test must not be frozen before the dump")
+                continue
+
             if run_all and test_flag(tdesc, 'noauto'):
                 launcher.skip(t, "manual run only")
                 continue
