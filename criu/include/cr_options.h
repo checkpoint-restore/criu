@@ -208,6 +208,7 @@ struct cr_options {
 	char *work_dir;
 	int network_lock_method;
 	int skip_file_rwx_check;
+	int cr_signals;
 	int allow_uprobes;
 
 	/*
