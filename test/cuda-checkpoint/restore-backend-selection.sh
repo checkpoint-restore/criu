@@ -57,8 +57,9 @@ mkdir "$PLUGIN_DIR" "$EMPTY_PLUGIN_DIR" "$EMPTY_PATH"
 cp "$PLUGIN_BUILD_DIR/cuda_plugin.so" "$PLUGIN_DIR/cuda_plugin.so"
 
 # A CPU-only restore has no CUDA inventory requirement. The plugin must disable
-# itself before probing either backend. Make the Driver API query and every CLI
-# invocation fail so any accidental probe makes the restore fail.
+# itself before probing either backend, and ignore a device-map instead of
+# failing. Make the Driver API query and every CLI invocation fail so any
+# accidental probe makes the restore fail.
 NO_CUDA_IMAGES="$WORK_DIR/no-cuda-images"
 mkdir "$NO_CUDA_IMAGES"
 sleep 300 &
@@ -87,6 +88,7 @@ run_success "CPU-only restore" env \
 	--verbosity=4 \
 	--libdir "$PLUGIN_DIR" \
 	--plugin-option=cuda_plugin.backend=cuda-checkpoint \
+	--plugin-option=cuda_plugin.device-map=auto \
 	--shell-job \
 	--restore-detached
 
@@ -99,9 +101,45 @@ if [ -e "$CLI_MARKER" ]; then
 	echo "restore without CUDA inventory invoked the CLI backend"
 	exit 1
 fi
+grep -q "ignoring cuda_plugin.device-map; image does not require CUDA restore" \
+	"$NO_CUDA_LOG"
 kill "$TARGET_PID"
 wait "$TARGET_PID" 2>/dev/null || true
 TARGET_PID=
+
+# A map that does not parse still fails, before either backend is probed.
+BAD_MAP_MARKER="$NO_CUDA_IMAGES/bad-map-cli"
+set +e
+timeout 30s env \
+	CRIU_CUDA_MOCK_DRIVER_VERSION_ERROR=1 \
+	CRIU_CUDA_MOCK_CLI_FAIL=1 \
+	CRIU_CUDA_MOCK_CLI_MARKER="$BAD_MAP_MARKER" \
+	PATH="$MOCK_DIR:$PATH" \
+	LD_LIBRARY_PATH="$MOCK_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+	"$CRIU" restore \
+	--no-default-config \
+	--images-dir "$NO_CUDA_IMAGES" \
+	--log-file restore-bad-map.log \
+	--verbosity=4 \
+	--libdir "$PLUGIN_DIR" \
+	--plugin-option=cuda_plugin.device-map=not-a-map \
+	--shell-job \
+	--restore-detached
+STATUS=$?
+set -e
+if [ "$STATUS" -eq 0 ]; then
+	echo "invalid cuda_plugin.device-map unexpectedly restored a CPU-only image"
+	exit 1
+fi
+if [ "$STATUS" -eq 124 ]; then
+	echo "invalid cuda_plugin.device-map timed out"
+	exit 1
+fi
+grep -q "Invalid CUDA device mapping" "$NO_CUDA_IMAGES/restore-bad-map.log"
+if [ -e "$BAD_MAP_MARKER" ]; then
+	echo "invalid cuda_plugin.device-map invoked the CLI backend"
+	exit 1
+fi
 
 # Create an image whose CUDA requirement was recorded through the direct
 # backend. The inventory identity is backend-neutral, so an older driver can

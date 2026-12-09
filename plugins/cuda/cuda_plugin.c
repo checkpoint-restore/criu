@@ -344,13 +344,15 @@ static int cuda_plugin_init(int stage)
 	/* Do not touch libcuda or execute cuda-checkpoint for a CPU-only restore. */
 	if (stage == CR_PLUGIN_STAGE__RESTORE) {
 		restore_required = has_inventory_plugin(CR_PLUGIN_DESC.name);
-		if (!restore_required && device_map_option) {
-			pr_err("cuda_plugin.device-map was supplied for an image that does not require CUDA restore\n");
-			ret = -EINVAL;
-			goto error;
-		}
-		if (!restore_required)
+		if (!restore_required) {
+			if (device_map_option) {
+				pr_warn("ignoring cuda_plugin.device-map; "
+					"image does not require CUDA restore\n");
+				free(device_map_option);
+				device_map_option = NULL;
+			}
 			return 0;
+		}
 	}
 
 	if (!fault_injected(FI_PLUGIN_CUDA_FORCE_ENABLE) && !is_cuda_device_available()) {
