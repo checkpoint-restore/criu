@@ -7,6 +7,9 @@
 #include "int.h"
 #include "common/config.h"
 
+/* The kernel shows the name of a memfd with this prefix in the link of /proc/<pid>/fd/<fd>. */
+#define MEMFD_PREFIX "/memfd:"
+
 struct fd_parms;
 struct file_desc;
 

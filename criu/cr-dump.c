@@ -37,6 +37,7 @@
 #include "common/compiler.h"
 #include "crtools.h"
 #include "cr_options.h"
+#include "cr-signal.h"
 #include "servicefd.h"
 #include "string.h"
 #include "ptrace-compat.h"
@@ -1009,6 +1010,11 @@ static int dump_signal_queue(pid_t tid, SignalQueueEntry **sqe, bool group)
 
 		for (i = 0; i < nr; i++) {
 			SiginfoEntry *se;
+
+			if (group && cr_signal_checkpoint_pending(tid, &si[i])) {
+				pr_debug("Not dumping the pending checkpoint signal of %d\n", tid);
+				continue;
+			}
 
 			se = xmalloc(sizeof(*se) + sizeof(siginfo_t));
 			if (!se) {
@@ -2000,6 +2006,7 @@ static int cr_dump_finish(int ret)
 	cr_plugin_fini(CR_PLUGIN_STAGE__DUMP, ret ?: post_dump_ret);
 
 	pstree_switch_state(root_item, (ret || post_dump_ret) ? TASK_ALIVE : opts.final_state);
+	cr_signal_checkpoint_finish();
 	timing_stop(TIME_FROZEN);
 	free_pstree(root_item);
 	seccomp_free_entries();
@@ -2100,6 +2107,9 @@ int cr_dump_tasks(pid_t pid)
 	if (setup_alarm_handler())
 		goto err;
 
+	if (cr_signal_checkpoint(pid))
+		goto err;
+
 	/*
 	 * The collect_pstree will also stop (PTRACE_SEIZE) the tasks
 	 * thus ensuring that they don't modify anything we collect
@@ -2108,6 +2118,8 @@ int cr_dump_tasks(pid_t pid)
 
 	if (collect_pstree())
 		goto err;
+
+	cr_signal_checkpoint_seized();
 
 	if (checkpoint_devices())
 		goto err;

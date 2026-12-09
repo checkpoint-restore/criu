@@ -26,7 +26,6 @@
 #include "protobuf.h"
 #include "images/memfd.pb-c.h"
 
-#define MEMFD_PREFIX	 "/memfd:"
 #define MEMFD_PREFIX_LEN (sizeof(MEMFD_PREFIX) - 1)
 
 #define F_SEAL_SEAL   0x0001 /* prevent further seals from being set */

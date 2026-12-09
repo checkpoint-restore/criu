@@ -1054,6 +1054,31 @@ static int cgroup_version(void)
 	return -1;
 }
 
+/* Returns true if the cgroup of --freeze-cgroup was frozen before criu changed its state. */
+bool freeze_cgroup_frozen(void)
+{
+	enum freezer_state state;
+	int fd;
+
+	if (!opts.freeze_cgroup)
+		return false;
+
+	if (origin_freezer_state != FREEZER_ERROR)
+		return origin_freezer_state == FROZEN;
+
+	if (cgroup_version())
+		return false;
+
+	fd = freezer_open();
+	if (fd < 0)
+		return false;
+
+	state = get_freezer_state(fd);
+	close(fd);
+
+	return state == FROZEN || state == FREEZING;
+}
+
 /*
  * PTRACE_SEIZE fails for a zombie, including a thread group leader
  * which has exited while some of its threads are still running.
