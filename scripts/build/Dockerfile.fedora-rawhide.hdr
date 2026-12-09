@@ -1,1 +1,1 @@
-FROM registry.fedoraproject.org/fedora:rawhide
+FROM quay.io/fedora/fedora:rawhide
