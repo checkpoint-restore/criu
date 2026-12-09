@@ -31,7 +31,14 @@ struct bpfmap_data_rst *bpfmap_data_hash_table[BPFMAP_DATA_TABLE_SIZE];
 
 static int bpfmap_data_read(struct cr_img *img, struct bpfmap_data_rst *r)
 {
-	unsigned long bytes = r->bde->keys_bytes + r->bde->values_bytes;
+	size_t bytes = (size_t)r->bde->keys_bytes + r->bde->values_bytes;
+
+	/* Only possible where size_t is 32-bit */
+	if (bytes < r->bde->keys_bytes) {
+		pr_err("bpfmap: keys_bytes %u + values_bytes %u overflows\n", r->bde->keys_bytes,
+		       r->bde->values_bytes);
+		return -1;
+	}
 	if (!bytes)
 		return 0;
 
