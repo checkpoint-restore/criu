@@ -73,6 +73,9 @@ struct proc_status_creds {
 
 	u32 last_filter;
 
+	/* The signals for which the task has installed a handler. */
+	unsigned long long sigcgt;
+
 	/*
 	 * Keep them at the end of structure
 	 * for fast comparison reason.

@@ -1108,7 +1108,7 @@ static int cap_parse(char *str, unsigned int *res)
 }
 
 /* The number of fields of /proc/<pid>/status that parse_status_line() reads. */
-#define PROC_STATUS_NR_FIELDS 14
+#define PROC_STATUS_NR_FIELDS 15
 
 void parse_status_start(struct proc_status_creds *cr, struct proc_status_parser *p)
 {
@@ -1248,6 +1248,13 @@ int parse_status_line(char *str, struct proc_status_creds *cr, struct proc_statu
 		p->done++;
 		return 0;
 	}
+	if (!strncmp(str, "SigCgt:", 7)) {
+		if (sscanf(str + 7, "%llx", &cr->sigcgt) != 1)
+			return -1;
+
+		p->done++;
+		return 0;
+	}
 
 	return 0;
 }
@@ -1256,7 +1263,7 @@ int parse_status_line(char *str, struct proc_status_creds *cr, struct proc_statu
 int parse_status_finish(const struct proc_status_parser *p)
 {
 	/* seccomp and nspids are optional */
-	int expected_done = (p->parsed_seccomp ? 13 : 12);
+	int expected_done = (p->parsed_seccomp ? 14 : 13);
 
 	if (kdat.has_nspid)
 		expected_done++;
