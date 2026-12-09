@@ -580,9 +580,9 @@ static int dump_task_mm(pid_t pid, const struct proc_pid_stat *stat, const struc
 		goto err;
 
 	ret = pb_write_one(img_from_set(imgset, CR_FD_MM), &mme, PB_MM);
+err:
 	xfree(mme.mm_saved_auxv);
 	free_aios(&mme);
-err:
 	xfree(mme.vmas);
 	return ret;
 }
