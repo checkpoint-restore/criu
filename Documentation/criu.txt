@@ -73,6 +73,52 @@ The following levels are available:
     prints out this information on the console at the end
     of a dump or restore operation.
 
+*--no-cr-signals*::
+    By default *criu* follows the checkpoint/restore signalling protocol.
+    A task opts in by keeping a *memfd_create*(2) file descriptor open
+    whose name starts with *checkpoint-restore:* and continues with a
+    comma-separated list of 'KEY'='VALUE' pairs, for example
+    *checkpoint-restore:CHECKPOINT_SIGNAL=SIGUSR2,CHECKPOINT_WAIT=20,RESTORE_SIGNAL=SIGUSR1*.
+    *criu* reads the name from */proc/*'pid'*/fd*.
++
+*criu* ignores a memfd whose owner is not allowed to send a signal to
+the task, which is the case if the owner is neither root nor the real
+or saved user ID of the task.
++
+On *dump* (not on *pre-dump*), *criu* sends the signal named by
+*CHECKPOINT_SIGNAL* to every task of the tree that declares it and has
+a handler installed for the signal. It then waits *CHECKPOINT_WAIT*
+seconds (default 10, at most 300) before freezing the tasks. A task can
+end the wait early by changing the size of the memfd, for example by
+writing one byte to it. This wait happens before the tasks are frozen
+and is not limited by *--timeout*. *criu* does not send the signal if
+the cgroup given with *--freeze-cgroup* is already frozen, and it does
+not send it to a process that dumps itself over RPC. While every
+thread of a task blocks the signal, *criu* does not send it; it sends
+the signal when a thread unblocks it during the wait, and logs a
+warning otherwise. Tasks that continue to run after the dump get no
+second signal.
++
+On *restore*, *criu* sends the signal named by *RESTORE_SIGNAL* to
+every restored task that declares it and has a handler installed for
+the signal. Without *RESTORE_WAIT*, or with a value of 0, the signal is
+queued before the task is resumed, so the handler runs before the
+thread that receives the signal executes other code. Other threads of
+the task and other tasks can run at the same time as the handler. A
+blocking system call that the checkpoint interrupted is restarted after
+the handler and does not fail with *EINTR*, so the handler has to do
+its work itself or wake up the code that waits. With a *RESTORE_WAIT*
+greater than 0 (at most 300) *criu* sends the signal that number of
+seconds after the tasks are resumed and does not exit before that.
+A *SIGINT* or *SIGTERM* sent to *criu* ends this wait, and *criu* sends
+the outstanding restore signals at once. If every thread of a task
+blocks the restore signal, *criu* sends it when a thread unblocks it,
+or after one second as a pending signal.
++
+This option turns the protocol off for both *dump* and *restore*. Given
+to *criu service*, it applies to every request that does not set the
+*cr_signals* RPC option.
+
 *-D*, *--images-dir* 'path'::
     Use 'path' as a base directory where to look for sets of image files.
 
