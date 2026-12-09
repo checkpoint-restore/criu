@@ -19,6 +19,7 @@
 #include "version.h"
 #include "crtools.h"
 #include "cr_options.h"
+#include "cr-signal.h"
 #include "external.h"
 #include "util.h"
 #include "criu-log.h"
@@ -520,6 +521,9 @@ static int setup_opts_from_req(int sk, CriuOpts *req)
 	if (req->has_stream)
 		opts.stream = req->stream;
 
+	if (req->has_cr_signals)
+		opts.cr_signals = req->cr_signals;
+
 	if (req->has_force_irmap)
 		opts.force_irmap = req->force_irmap;
 
@@ -932,6 +936,9 @@ static int dump_using_req(int sk, CriuOpts *req)
 	opts.mode = CR_DUMP;
 	if (setup_opts_from_req(sk, req))
 		goto exit;
+
+	if (self_dump)
+		cr_signal_skip_task(req->pid);
 
 	__setproctitle("dump --rpc -t %d", req->pid);
 
@@ -1683,7 +1690,14 @@ int cr_service(bool daemon_mode)
 		pr_info("Connected.\n");
 		child_pid = fork();
 		if (child_pid == 0) {
-			int ret;
+			/*
+			 * init_opts() resets the options of the service
+			 * command line. --no-cr-signals is kept, so that
+			 * the administrator of a host can turn the
+			 * signals off for clients that do not set the
+			 * cr_signals option.
+			 */
+			int ret, cr_signals = opts.cr_signals;
 
 			if (restore_sigchld_handler())
 				exit(1);
@@ -1691,6 +1705,7 @@ int cr_service(bool daemon_mode)
 			close(server_fd);
 			if (init_opts())
 				exit(1);
+			opts.cr_signals = cr_signals;
 			ret = cr_service_work(sk);
 			close(sk);
 			exit(ret != 0);

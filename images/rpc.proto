@@ -170,6 +170,7 @@ message criu_opts {
 	/* Plugin-owned namespaced options in PLUGIN.NAME[=VALUE] form. */
 	repeated string			plugin_options		= 77;
 	optional bool			stream			= 78;
+	optional bool			cr_signals		= 79 [default = true];
 /*	optional bool			check_mounts		= 128;	*/
 }
 
