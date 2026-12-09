@@ -1527,7 +1527,9 @@ static CriuResp *recv_resp(int socket_fd)
 	int len;
 
 	/* Check the size of the waiting data. */
-	len = recv(socket_fd, NULL, 0, MSG_TRUNC | MSG_PEEK);
+	do {
+		len = recv(socket_fd, NULL, 0, MSG_TRUNC | MSG_PEEK);
+	} while (len == -1 && errno == EINTR);
 	if (len == -1) {
 		perror("Can't read request");
 		goto err;
@@ -1552,7 +1554,9 @@ static CriuResp *recv_resp(int socket_fd)
 	msg_hdr.msg_iovlen = 1;
 	msg_hdr.msg_control = buf + len;
 	msg_hdr.msg_controllen = cmsg_len;
-	len = recvmsg(socket_fd, &msg_hdr, MSG_TRUNC);
+	do {
+		len = recvmsg(socket_fd, &msg_hdr, MSG_TRUNC);
+	} while (len == -1 && errno == EINTR);
 
 	if (len == -1) {
 		perror("Can't read request");
