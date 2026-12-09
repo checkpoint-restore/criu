@@ -207,6 +207,9 @@ TST_NOFILE	:=				\
 		child_opened_proc		\
 		posix_timers			\
 		sigpending			\
+		cr_signal00			\
+		cr_signal01			\
+		cr_signal02			\
 		sigaltstack			\
 		sk-netlink			\
 		mem-touch			\
@@ -664,6 +667,8 @@ socket_aio:		LDLIBS += -lrt -pthread
 uptime_grow:		LDLIBS += -lrt -pthread
 unlink_largefile:	CFLAGS += -D_FILE_OFFSET_BITS=64 -D_LARGEFILE64_SOURCE
 inotify_system_nodel:	CFLAGS += -DNO_DEL
+cr_signal01:		CFLAGS += -DCR_SIGNAL_NO_READY
+cr_signal02:		CFLAGS += -DCR_SIGNAL_FOREIGN
 pthread00:		LDLIBS += -pthread
 pthread00-pac:		CFLAGS += ${PAC_CFLAGS}
 pthread00-pac:		LDLIBS += -pthread
