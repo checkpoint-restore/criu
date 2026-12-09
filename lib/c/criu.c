@@ -539,6 +539,17 @@ void criu_set_stream(bool stream)
 	criu_local_set_stream(global_opts, stream);
 }
 
+void criu_local_set_cr_signals(criu_opts *opts, bool cr_signals)
+{
+	opts->rpc->has_cr_signals = true;
+	opts->rpc->cr_signals = cr_signals;
+}
+
+void criu_set_cr_signals(bool cr_signals)
+{
+	criu_local_set_cr_signals(global_opts, cr_signals);
+}
+
 void criu_local_set_force_irmap(criu_opts *opts, bool force_irmap)
 {
 	opts->rpc->has_force_irmap = true;
