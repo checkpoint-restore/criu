@@ -91,6 +91,15 @@ extern unsigned int parse_pid_loginuid(pid_t pid, int *err, bool ignore_noent);
 extern int parse_pid_oom_score_adj(pid_t pid, int *err);
 extern int prepare_loginuid(unsigned int value);
 extern int parse_pid_status(pid_t pid, struct seize_task_status *, void *data);
+
+struct proc_status_parser {
+	int done;
+	bool parsed_seccomp;
+};
+
+extern void parse_status_start(struct proc_status_creds *cr, struct proc_status_parser *p);
+extern int parse_status_line(char *str, struct proc_status_creds *cr, struct proc_status_parser *p);
+extern int parse_status_finish(const struct proc_status_parser *p);
 extern int parse_file_locks(void);
 extern int get_fd_mntid(int fd, int *mnt_id);
 

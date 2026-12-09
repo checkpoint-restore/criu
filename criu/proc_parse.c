@@ -1107,167 +1107,192 @@ static int cap_parse(char *str, unsigned int *res)
 	return 0;
 }
 
-int parse_pid_status(pid_t pid, struct seize_task_status *ss, void *data)
+/* The number of fields of /proc/<pid>/status that parse_status_line() reads. */
+#define PROC_STATUS_NR_FIELDS 14
+
+void parse_status_start(struct proc_status_creds *cr, struct proc_status_parser *p)
 {
-	struct proc_status_creds *cr = container_of(ss, struct proc_status_creds, s);
-	struct bfd f;
-	int done = 0;
-	int ret = -1;
-	char *str;
-	bool parsed_seccomp = false;
-	int expected_done;
-
-	f.fd = open_proc(pid, "status");
-	if (f.fd < 0)
-		return -1;
-
 	cr->s.sigpnd = 0;
 	cr->s.shdpnd = 0;
 	cr->s.sigblk = 0;
 	cr->s.seccomp_mode = SECCOMP_MODE_DISABLED;
 
+	p->done = 0;
+	p->parsed_seccomp = false;
+}
+
+/* str is one line of /proc/<pid>/status without the newline. */
+int parse_status_line(char *str, struct proc_status_creds *cr, struct proc_status_parser *p)
+{
+	if (!strncmp(str, "State:", 6)) {
+		cr->s.state = str[7];
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "PPid:", 5)) {
+		if (sscanf(str, "PPid:\t%d", &cr->s.ppid) != 1) {
+			pr_err("Unable to parse: %s\n", str);
+			return -1;
+		}
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "NSpid:", 6)) {
+		/* Get a thread ID in the thread PID namespace. */
+		char *last;
+
+		last = strrchr(str, '\t');
+		if (!last || sscanf(last, "%d", &cr->s.vpid) != 1) {
+			pr_err("Unable to parse: %s\n", str);
+			return -1;
+		}
+
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "Uid:", 4)) {
+		if (ids_parse(str + 5, cr->uids))
+			return -1;
+
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "Gid:", 4)) {
+		if (ids_parse(str + 5, cr->gids))
+			return -1;
+
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "CapInh:", 7)) {
+		if (cap_parse(str + 8, cr->cap_inh))
+			return -1;
+
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "CapEff:", 7)) {
+		if (cap_parse(str + 8, cr->cap_eff))
+			return -1;
+
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "CapPrm:", 7)) {
+		if (cap_parse(str + 8, cr->cap_prm))
+			return -1;
+
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "CapBnd:", 7)) {
+		if (cap_parse(str + 8, cr->cap_bnd))
+			return -1;
+
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "CapAmb:", 7)) {
+		if (cap_parse(str + 8, cr->cap_amb))
+			return -1;
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "Seccomp:", 8)) {
+		if (sscanf(str + 9, "%d", &cr->s.seccomp_mode) != 1) {
+			return -1;
+		}
+
+		p->parsed_seccomp = true;
+		p->done++;
+		return 0;
+	}
+
+	if (!strncmp(str, "ShdPnd:", 7)) {
+		unsigned long long sigpnd;
+
+		if (sscanf(str + 7, "%llx", &sigpnd) != 1)
+			return -1;
+		cr->s.shdpnd |= sigpnd;
+
+		p->done++;
+		return 0;
+	}
+	if (!strncmp(str, "SigPnd:", 7)) {
+		unsigned long long sigpnd;
+
+		if (sscanf(str + 7, "%llx", &sigpnd) != 1)
+			return -1;
+		cr->s.sigpnd |= sigpnd;
+
+		p->done++;
+		return 0;
+	}
+	if (!strncmp(str, "SigBlk:", 7)) {
+		unsigned long long sigblk = 0;
+
+		if (sscanf(str + 7, "%llx", &sigblk) != 1)
+			return -1;
+		cr->s.sigblk |= sigblk;
+
+		p->done++;
+		return 0;
+	}
+
+	return 0;
+}
+
+/* Returns 0 if parse_status_line() has read every required field. */
+int parse_status_finish(const struct proc_status_parser *p)
+{
+	/* seccomp and nspids are optional */
+	int expected_done = (p->parsed_seccomp ? 13 : 12);
+
+	if (kdat.has_nspid)
+		expected_done++;
+
+	return p->done == expected_done ? 0 : -1;
+}
+
+int parse_pid_status(pid_t pid, struct seize_task_status *ss, void *data)
+{
+	struct proc_status_creds *cr = container_of(ss, struct proc_status_creds, s);
+	struct proc_status_parser parser;
+	struct bfd f;
+	int ret = -1;
+	char *str;
+
+	f.fd = open_proc(pid, "status");
+	if (f.fd < 0)
+		return -1;
+
+	parse_status_start(cr, &parser);
+
 	if (bfdopenr(&f))
 		return -1;
 
-	while (done < 14) {
+	while (parser.done < PROC_STATUS_NR_FIELDS) {
 		str = breadline(&f);
 		if (str == NULL)
 			break;
 		if (IS_ERR(str))
 			goto err_parse;
 
-		if (!strncmp(str, "State:", 6)) {
-			cr->s.state = str[7];
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "PPid:", 5)) {
-			if (sscanf(str, "PPid:\t%d", &cr->s.ppid) != 1) {
-				pr_err("Unable to parse: %s\n", str);
-				goto err_parse;
-			}
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "NSpid:", 6)) {
-			/* Get a thread ID in the thread PID namespace. */
-			char *last;
-
-			last = strrchr(str, '\t');
-			if (!last || sscanf(last, "%d", &cr->s.vpid) != 1) {
-				pr_err("Unable to parse: %s\n", str);
-				goto err_parse;
-			}
-
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "Uid:", 4)) {
-			if (ids_parse(str + 5, cr->uids))
-				goto err_parse;
-
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "Gid:", 4)) {
-			if (ids_parse(str + 5, cr->gids))
-				goto err_parse;
-
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "CapInh:", 7)) {
-			if (cap_parse(str + 8, cr->cap_inh))
-				goto err_parse;
-
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "CapEff:", 7)) {
-			if (cap_parse(str + 8, cr->cap_eff))
-				goto err_parse;
-
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "CapPrm:", 7)) {
-			if (cap_parse(str + 8, cr->cap_prm))
-				goto err_parse;
-
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "CapBnd:", 7)) {
-			if (cap_parse(str + 8, cr->cap_bnd))
-				goto err_parse;
-
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "CapAmb:", 7)) {
-			if (cap_parse(str + 8, cr->cap_amb))
-				goto err_parse;
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "Seccomp:", 8)) {
-			if (sscanf(str + 9, "%d", &cr->s.seccomp_mode) != 1) {
-				goto err_parse;
-			}
-
-			parsed_seccomp = true;
-			done++;
-			continue;
-		}
-
-		if (!strncmp(str, "ShdPnd:", 7)) {
-			unsigned long long sigpnd;
-
-			if (sscanf(str + 7, "%llx", &sigpnd) != 1)
-				goto err_parse;
-			cr->s.shdpnd |= sigpnd;
-
-			done++;
-			continue;
-		}
-		if (!strncmp(str, "SigPnd:", 7)) {
-			unsigned long long sigpnd;
-
-			if (sscanf(str + 7, "%llx", &sigpnd) != 1)
-				goto err_parse;
-			cr->s.sigpnd |= sigpnd;
-
-			done++;
-			continue;
-		}
-		if (!strncmp(str, "SigBlk:", 7)) {
-			unsigned long long sigblk = 0;
-
-			if (sscanf(str + 7, "%llx", &sigblk) != 1)
-				goto err_parse;
-			cr->s.sigblk |= sigblk;
-
-			done++;
-			continue;
-		}
+		if (parse_status_line(str, cr, &parser))
+			goto err_parse;
 	}
 
-	/* seccomp and nspids are optional */
-	expected_done = (parsed_seccomp ? 13 : 12);
-	if (kdat.has_nspid)
-		expected_done++;
-	if (done == expected_done)
-		ret = 0;
+	ret = parse_status_finish(&parser);
 
 err_parse:
 	if (ret)
