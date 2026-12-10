@@ -208,6 +208,14 @@ static int dump_thread_common(struct parasite_dump_thread *ti)
 		ti->timerslack_ns = (unsigned long)slack;
 	}
 
+	/*
+	 * Reading it needs CAP_SYS_RESOURCE, so a thread that set it and then
+	 * dropped the cap can't tell. Kernels before 5.6 don't have it at all.
+	 */
+	ti->io_flusher = sys_prctl(PR_GET_IO_FLUSHER, 0, 0, 0, 0);
+	if (ti->io_flusher < 0)
+		pr_info("Can't read PR_GET_IO_FLUSHER: %d\n", ti->io_flusher);
+
 	ret = sys_prctl(PR_GET_NAME, (unsigned long)&ti->comm, 0, 0, 0);
 	if (ret) {
 		pr_err("Unable to get the thread name: %d\n", ret);
