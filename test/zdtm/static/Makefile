@@ -41,6 +41,7 @@ TST_NOFILE	:=				\
 		unbound_sock			\
 		sched_prio00			\
 		sched_policy00			\
+		io_flusher00			\
 		socket_listen			\
 		socket_listen6			\
 		socket_listen4v6		\
@@ -681,6 +682,7 @@ unlink_largefile:	CFLAGS += -D_FILE_OFFSET_BITS=64 -D_LARGEFILE64_SOURCE
 inotify_system_nodel:	CFLAGS += -DNO_DEL
 unlink_mmap03:		CFLAGS += -DZDTM_UNLINK_MMAP_TASKS
 pthread00:		LDLIBS += -pthread
+io_flusher00:		LDLIBS += -pthread
 pthread00-pac:		CFLAGS += ${PAC_CFLAGS}
 pthread00-pac:		LDLIBS += -pthread
 pthread01:		LDLIBS += -pthread
