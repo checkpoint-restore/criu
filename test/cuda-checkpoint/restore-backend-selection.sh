@@ -57,8 +57,9 @@ mkdir "$PLUGIN_DIR" "$EMPTY_PLUGIN_DIR" "$EMPTY_PATH"
 cp "$PLUGIN_BUILD_DIR/cuda_plugin.so" "$PLUGIN_DIR/cuda_plugin.so"
 
 # A CPU-only restore has no CUDA inventory requirement. The plugin must disable
-# itself before probing either backend. Make the Driver API query and every CLI
-# invocation fail so any accidental probe makes the restore fail.
+# itself before probing either backend and ignore device-map, which a container
+# manager may pass without inspecting the image. Make the Driver API query and
+# every CLI invocation fail so any accidental probe makes the restore fail.
 NO_CUDA_IMAGES="$WORK_DIR/no-cuda-images"
 mkdir "$NO_CUDA_IMAGES"
 sleep 300 &
@@ -87,10 +88,15 @@ run_success "CPU-only restore" env \
 	--verbosity=4 \
 	--libdir "$PLUGIN_DIR" \
 	--plugin-option=cuda_plugin.backend=cuda-checkpoint \
+	--plugin-option=cuda_plugin.device-map=auto \
 	--shell-job \
 	--restore-detached
 
 NO_CUDA_LOG="$NO_CUDA_IMAGES/restore.log"
+if ! grep -q "Ignoring cuda_plugin.device-map" "$NO_CUDA_LOG"; then
+	echo "restore without CUDA inventory did not ignore device-map"
+	exit 1
+fi
 if grep -Eq "selected (Driver API|cuda-checkpoint CLI) backend|cuDriverGetVersion" "$NO_CUDA_LOG"; then
 	echo "restore without CUDA inventory probed a CUDA backend"
 	exit 1
