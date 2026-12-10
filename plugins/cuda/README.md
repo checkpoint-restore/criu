@@ -136,7 +136,9 @@ locks the first CUDA task. If enumeration fails, the dump continues without the
 inventory. During restore, an optional
 `cuda_plugin.device-map` setting can remap every checkpoint GPU to a compatible
 GPU on the destination host. The setting is restore-only; passing it to dump or
-pre-dump is an error.
+pre-dump is an error. A restore of an image that does not require `cuda_plugin`
+ignores the option, so container runtimes can specify it without the need to
+first check the content of the CRIU images.
 
 An explicit UUID map uses the same syntax as `cuda-checkpoint`. This example
 swaps the first two GPUs and leaves two others in place:
