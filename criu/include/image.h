@@ -102,6 +102,7 @@
 #define VMA_AREA_GUARD	 (1U << 16)
 #define VMA_AREA_UPROBES	(1U << 17)
 #define VMA_AREA_NOT_ACCOUNTABLE (1U << 18)
+#define VMA_AREA_LOCKONFAULT	 (1U << 19)
 
 #define VMA_EXT_PLUGIN	  (1U << 27)
 #define VMA_CLOSE	  (1U << 28)
@@ -136,6 +137,7 @@
 	X(VMA_AREA_SHSTK, "shstk")     \
 	X(VMA_AREA_GUARD, "guard")     \
 	X(VMA_AREA_UPROBES, "uprobes") \
+	X(VMA_AREA_LOCKONFAULT, "lf")  \
 	X(VMA_AREA_NOT_ACCOUNTABLE, "noacct")
 
 #define CR_CAP_SIZE 2
