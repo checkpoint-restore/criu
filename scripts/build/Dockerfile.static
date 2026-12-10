@@ -1,0 +1,31 @@
+FROM docker.io/library/debian:12 AS build
+
+# Debian omits the static archives for libmnl and libnftables. Build them
+# from the distribution sources that match the development headers.
+RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources && \
+    apt-get update && \
+    apt-get build-dep -y --no-install-recommends criu libmnl nftables && \
+    apt-get install -y --no-install-recommends git liblz4-dev libnftables-dev libselinux1-dev uuid-dev
+
+WORKDIR /tmp/netfilter
+RUN apt-get source libmnl nftables && \
+    libdir="/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)" && \
+    (cd libmnl-*/ && ./configure --enable-static --disable-shared && \
+        make -C src -j"$(nproc)" && cp src/.libs/libmnl.a "$libdir/") && \
+    (cd nftables-*/ && ./configure --enable-static --disable-shared --without-cli --with-json --disable-man-doc && \
+        make -C src -j"$(nproc)" libnftables.la && cp src/.libs/libnftables.a "$libdir/" && \
+        . ./src/libnftables.la && \
+        echo "Libs.private: $dependency_libs" >> "$(pkg-config --variable=pcfiledir libnftables)/libnftables.pc")
+
+ARG PLUGINS=
+RUN case " $PLUGINS " in *" amdgpu "*) apt-get install -y --no-install-recommends libdrm-dev ;; esac
+
+COPY . /criu
+WORKDIR /criu
+RUN make mrproper PLUGINS= && \
+    make -j"$(nproc)" criu STATIC=1 LIBC=glibc NO_GNUTLS=1 CONFIG_AMDGPU=n \
+        PKG_CONFIG="pkg-config --static" PLUGINS="$PLUGINS" && \
+    scripts/build/static/check-binary.sh criu/criu $PLUGINS
+
+FROM scratch AS export
+COPY --from=build /criu/criu/criu /criu

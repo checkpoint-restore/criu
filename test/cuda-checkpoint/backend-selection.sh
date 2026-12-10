@@ -4,10 +4,10 @@ set -eu
 
 # Exercise backend selection inside the single CUDA plugin. Selection is
 # allowed only during initialization: runtime or probe errors must not be
-# hidden by switching to the other backend.
+# hidden by switching to the other backend. An optional CRIU binary must
+# have the CUDA plugin built in.
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-CRIU="$ROOT/criu/criu"
 PLUGIN_BUILD_DIR="$ROOT/plugins/cuda"
 MOCK_DIR="$ROOT/test/cuda-checkpoint"
 WORK_DIR=$(mktemp -d)
@@ -69,11 +69,17 @@ run_success()
 	exit 1
 }
 
-make -C "$ROOT" cuda_plugin
-make -C "$MOCK_DIR"
-
-mkdir "$PLUGIN_DIR"
-cp "$PLUGIN_BUILD_DIR/cuda_plugin.so" "$PLUGIN_DIR/cuda_plugin.so"
+if [ "$#" -gt 0 ]; then
+	CRIU=$(realpath "$1")
+	unset CRIU_LIBS_DIR
+else
+	CRIU="$ROOT/criu/criu"
+	make -C "$ROOT" cuda_plugin
+	mkdir "$PLUGIN_DIR"
+	cp "$PLUGIN_BUILD_DIR/cuda_plugin.so" "$PLUGIN_DIR/cuda_plugin.so"
+	export CRIU_LIBS_DIR="$PLUGIN_DIR"
+fi
+make -C "$MOCK_DIR" cuda-checkpoint libcuda.so.1 unsupported/libcuda.so.1
 
 # A supported Driver API wins even when the CLI is installed. Make every CLI
 # invocation fail so success also proves that the fallback was not probed.
@@ -91,7 +97,6 @@ run_success "supported Driver API dump" env \
 	--images-dir "$IMAGE_DIR" \
 	--log-file dump.log \
 	--verbosity=4 \
-	--libdir "$PLUGIN_DIR" \
 	--plugin-option=cuda_plugin.timeout=1 \
 	--shell-job \
 	-R \
@@ -122,7 +127,6 @@ run_success "cuda-checkpoint CLI fallback dump" env \
 	--images-dir "$IMAGE_DIR" \
 	--log-file dump.log \
 	--verbosity=4 \
-	--libdir "$PLUGIN_DIR" \
 	--plugin-option=cuda_plugin.backend=auto \
 	--shell-job \
 	-R \
@@ -156,7 +160,6 @@ run_success "forced cuda-checkpoint CLI dump" env \
 	--images-dir "$IMAGE_DIR" \
 	--log-file dump.log \
 	--verbosity=4 \
-	--libdir "$PLUGIN_DIR" \
 	--plugin-option=cuda_plugin.backend=driver-api \
 	--plugin-option=unrelated_plugin.option=value \
 	--plugin-option=cuda_plugin.unknown=value \
@@ -193,12 +196,15 @@ for TIMEOUT_VALUE in 1 4294967295; do
 			--images-dir "$IMAGE_DIR" \
 			--log-file dump.log \
 			--verbosity=4 \
-			--libdir "$PLUGIN_DIR" \
 			"--plugin-option=cuda_plugin.backend=$BACKEND" \
 			"--plugin-option=cuda_plugin.timeout=$TIMEOUT_VALUE" \
 			--shell-job \
 			-R \
 			--timeout 10
+		case "$BACKEND" in
+		driver-api) grep -q 'selected Driver API backend' "$IMAGE_DIR/dump.log" ;;
+		cuda-checkpoint) grep -q 'selected cuda-checkpoint CLI backend' "$IMAGE_DIR/dump.log" ;;
+		esac
 		stop_target
 	done
 done
@@ -219,7 +225,6 @@ timeout 30s env \
 	--images-dir "$IMAGE_DIR" \
 	--log-file dump.log \
 	--verbosity=4 \
-	--libdir "$PLUGIN_DIR" \
 	--plugin-option=cuda_plugin.backend=driver-api \
 	--shell-job \
 	-R \
@@ -260,7 +265,6 @@ timeout 30s env \
 	--images-dir "$IMAGE_DIR" \
 	--log-file dump.log \
 	--verbosity=4 \
-	--libdir "$PLUGIN_DIR" \
 	--plugin-option=cuda_plugin.backend=cuda-checkpoint \
 	--shell-job \
 	-R \
@@ -302,7 +306,6 @@ for OPTION_ARG in backend=invalid backend= backend \
 		--images-dir "$IMAGE_DIR" \
 		--log-file dump.log \
 		--verbosity=4 \
-		--libdir "$PLUGIN_DIR" \
 		"--plugin-option=cuda_plugin.$OPTION_ARG" \
 		--shell-job \
 		-R \
@@ -342,7 +345,6 @@ timeout 30s env \
 	--images-dir "$IMAGE_DIR" \
 	--log-file dump.log \
 	--verbosity=4 \
-	--libdir "$PLUGIN_DIR" \
 	--shell-job \
 	-R \
 	--timeout 10

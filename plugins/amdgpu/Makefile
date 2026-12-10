@@ -1,6 +1,7 @@
 PLUGIN_NAME		:= amdgpu_plugin
 PLUGIN_SOBJ		:= amdgpu_plugin.so
-
+PLUGIN_SRCS		:= amdgpu_plugin.c amdgpu_plugin_drm.c amdgpu_plugin_dmabuf.c \
+			   amdgpu_plugin_topology.c amdgpu_plugin_util.c criu-amdgpu.pb-c.c amdgpu_socket_utils.c
 
 PLUGIN_INCLUDE  	:= -iquote../../include
 PLUGIN_INCLUDE  	+= -iquote../../criu/include
@@ -27,12 +28,28 @@ endif
 criu-amdgpu.pb-c.c: criu-amdgpu.proto
 		protoc --proto_path=. --c_out=. criu-amdgpu.proto
 
-amdgpu_plugin.so: amdgpu_plugin.c amdgpu_plugin_drm.c amdgpu_plugin_dmabuf.c amdgpu_plugin_topology.c amdgpu_plugin_util.c criu-amdgpu.pb-c.c amdgpu_socket_utils.c
+amdgpu_plugin.so: $(PLUGIN_SRCS)
 	$(CC) $(PLUGIN_CFLAGS) $(DEFINES) $(shell $(COMPEL) includes) $^ -o $@ $(PLUGIN_INCLUDE) $(PLUGIN_LDFLAGS) $(LIBDRM_INC)
+
+BUILTIN_DESC := $(PLUGIN_NAME)_desc
+PKG_CONFIG ?= pkg-config
+OBJCOPY ?= objcopy
+
+# Include the DRM archives in the relocatable object so only the plugin
+# descriptor needs to be visible to CRIU. Wrap drmIoctl so calls to the
+# interposed symbol use the plugin's existing retry handler.
+builtin.o: $(PLUGIN_SRCS) $(wildcard *.h)
+	$(call msg-gen, $@)
+	$(Q) $(CC) $(filter-out -shared -nostartfiles -fPIC,$(PLUGIN_CFLAGS)) -static -r -nostdlib \
+		$(DEFINES) -DCR_PLUGIN_DESC=$(BUILTIN_DESC) -DdrmIoctl=__wrap_drmIoctl -Wl,--wrap=drmIoctl \
+		$(shell $(COMPEL) includes) \
+		$(PLUGIN_INCLUDE) $(shell $(PKG_CONFIG) --cflags libdrm_amdgpu libprotobuf-c) \
+		$(PLUGIN_SRCS) $(shell $(PKG_CONFIG) --static --libs libdrm_amdgpu libdrm) -o $@
+	$(Q) $(OBJCOPY) --keep-global-symbol=$(BUILTIN_DESC) $@
 
 amdgpu_plugin_clean:
 	$(call msg-clean, $@)
-	$(Q) $(RM) amdgpu_plugin.so criu-amdgpu.pb-c*
+	$(Q) $(RM) amdgpu_plugin.so builtin.o criu-amdgpu.pb-c*
 .PHONY: amdgpu_plugin_clean
 
 test_topology_remap: amdgpu_plugin_topology.c tests/test_topology_remap.c

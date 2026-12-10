@@ -72,6 +72,18 @@ PROGRAM-BUILTINS	+= $(ARCH-LIB)
 PROGRAM-BUILTINS	+= soccr/libsoccr.a
 PROGRAM-BUILTINS	+= $(COMPEL_LIBS)
 
+# Plugins built into the executable by `make static`.
+ifneq ($(strip $(PLUGINS)),)
+ifneq ($(STATIC),1)
+$(error PLUGINS requires `make static`)
+endif
+endif
+PROGRAM-BUILTINS	+= $(foreach p,$(PLUGINS),plugins/$(p)/builtin.o)
+
+# Plugins include CRIU headers, some of which are generated.
+plugins/%/builtin.o: $(obj)/built-in.o .FORCE
+	$(Q) $(MAKE) -C plugins/$* builtin.o
+
 $(obj)/built-in.o: pie
 	$(Q) $(MAKE) $(call build-as,Makefile.crtools,criu) all
 
@@ -83,9 +95,16 @@ $(obj)/Makefile.packages: ;
 $(obj)/%: pie
 	$(Q) $(MAKE) $(call build-as,Makefile.crtools,criu) $@
 
+CRIU_LIBS := $(LIBS)
+ifeq ($(STATIC):$(LIBC),1:glibc)
+# Keep glibc shared so libraries opened with dlopen() use the same libc as CRIU.
+glibc-libs := -lc -ldl -lm -lpthread -lrt
+CRIU_LIBS := -Wl,-Bstatic $(filter-out $(glibc-libs),$(LIBS)) -Wl,-Bdynamic $(filter $(glibc-libs),$(LIBS))
+endif
+
 $(obj)/criu: $(PROGRAM-BUILTINS)
 	$(call msg-link, $@)
-	$(Q) $(CC) $(CFLAGS) $^ $(LDFLAGS) $(LIBS) $(WRAPFLAGS) $(GMONLDOPT) -rdynamic -o $@
+	$(Q) $(CC) $(CFLAGS) $^ $(LDFLAGS) $(CRIU_LIBS) $(WRAPFLAGS) $(GMONLDOPT) $(if $(filter 1,$(STATIC)),,-rdynamic) -o $@
 
 UNIT-BUILTINS		+= $(obj)/util.o
 UNIT-BUILTINS		+= $(obj)/extmem.o

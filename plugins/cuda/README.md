@@ -12,6 +12,13 @@ deployment can run on nodes with different NVIDIA driver versions:
   `--action` option. Restores that request GPU remapping also require its
   `--device-map` option.
 
+To build the plugin into CRIU with both backends, run
+`make static PLUGINS=cuda` and use `build/static/criu`.
+The Driver API backend loads the host's `libcuda.so.1` in the CRIU
+process. With `make static LIBC=musl PLUGINS=cuda`, the fully static
+binary uses `cuda-checkpoint` and cannot remap GPU devices. See
+[Static builds](../../INSTALL.md#static-builds).
+
 Backend selection happens once when the plugin is initialized. The Driver API
 backend is preferred when `libcuda.so.1` reports CUDA Driver API version 13000
 or newer and exports every required checkpoint symbol. Otherwise the plugin

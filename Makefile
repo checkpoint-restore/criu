@@ -1,3 +1,6 @@
+ifneq ($(filter static,$(MAKECMDGOALS)),)
+include scripts/build/static/Makefile
+else
 __nmk_dir=$(CURDIR)/scripts/nmk/scripts/
 export __nmk_dir
 
@@ -130,7 +133,7 @@ CFLAGS-GCOV		:= --coverage -fno-exceptions -fno-inline -fprofile-update=atomic
 export CFLAGS-GCOV
 
 ifeq ($(ARCH),mips)
-WARNINGS		:= -rdynamic
+WARNINGS		:= $(if $(filter 1,$(STATIC)),,-rdynamic)
 endif
 
 ifeq ($(ARCH),loongarch64)
@@ -445,6 +448,7 @@ help:
 	@echo '      indent          - Indent C code'
 	@echo '      amdgpu_plugin   - Make AMD GPU plugin'
 	@echo '      cuda_plugin     - Make NVIDIA CUDA plugin'
+	@echo '      static          - Build CRIU with LIBC=glibc (default) or LIBC=musl (see INSTALL.md)'
 .PHONY: help
 
 ruff:
@@ -479,6 +483,7 @@ shellcheck:
 	shellcheck --version
 	shellcheck scripts/*.sh
 	shellcheck scripts/ci/*.sh
+	shellcheck scripts/build/static/*.sh
 	shellcheck contrib/apt-install contrib/dependencies/*.sh
 	shellcheck -x test/cuda-checkpoint/*.sh
 	shellcheck -x test/plugins/*.sh
@@ -489,6 +494,7 @@ shellcheck:
 	shellcheck -x test/others/action-script/*.sh
 	shellcheck -x contrib/criu-service-client/test/*.sh
 	shellcheck -x test/others/compression/*/*.sh
+	shellcheck -x test/others/static/*.sh
 
 codespell:
 	codespell
@@ -533,3 +539,4 @@ include Makefile.install
 #
 # Optional local include.
 -include Makefile.local
+endif

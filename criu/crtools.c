@@ -105,6 +105,13 @@ static int parse_criu_mode(int argc, char **argv, int *optind)
 	return -1;
 }
 
+/* Show --libdir only when the external CRIU plugin loader is built. */
+#ifndef CONFIG_STATIC
+#define LIBDIR_HELP "  -L|--libdir           path to a plugin directory (by default " CR_PLUGIN_DEFAULT ")\n"
+#else
+#define LIBDIR_HELP ""
+#endif
+
 int main(int argc, char *argv[], char *envp[])
 {
 	int ret = -1;
@@ -444,8 +451,7 @@ usage:
 	       "  --ghost-fiemap        enable dumping of deleted files using fiemap\n"
 	       "  --action-script FILE  add an external action script\n"
 	       "  -j|--" OPT_SHELL_JOB "        allow one to dump and restore shell jobs\n"
-	       "  -l|--" OPT_FILE_LOCKS "       handle file locks, for safety, only used for container\n"
-	       "  -L|--libdir           path to a plugin directory (by default " CR_PLUGIN_DEFAULT ")\n"
+	       "  -l|--" OPT_FILE_LOCKS "       handle file locks, for safety, only used for container\n" LIBDIR_HELP
 	       "  --plugin-option=P.N[=V] pass an option to a plugin\n"
 	       "  --timeout NUM         a timeout (in seconds) on collecting tasks during dump\n"
 	       "                        (default 10 seconds)\n"
