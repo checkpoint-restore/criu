@@ -617,10 +617,8 @@ static int freeze_processes(void)
 		 */
 		while (1) {
 			state = get_freezer_state(fd);
-			if (state == FREEZER_ERROR) {
-				close(fd);
-				return -1;
-			}
+			if (state == FREEZER_ERROR)
+				goto err;
 
 			if (state == FROZEN || i++ == nr_attempts || alarm_timeouted())
 				break;
