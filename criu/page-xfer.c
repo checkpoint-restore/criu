@@ -1973,6 +1973,7 @@ static int page_server_serve(int sk)
 			if (send_full(sk, &status, sizeof(status), "page-server final status")) {
 				ret = -1;
 			}
+			tcp_nodelay(sk, true);
 
 			flushed = true;
 			break;
@@ -2387,7 +2388,7 @@ int disconnect_from_page_server(void)
 	else
 		pi.cmd = PS_IOV_CLOSE;
 
-	if (send_psi(page_server_sk, &pi))
+	if (send_psi_and_push(page_server_sk, &pi))
 		goto out;
 
 	if (recv_full(page_server_sk, &status, sizeof(status), "page-server final status")) {
