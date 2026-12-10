@@ -118,6 +118,7 @@ message thread_core_entry {
 	optional uint64			timerslack_ns	= 17;
 	optional uint32			personality	= 18 [(criu).hex = true];
 	optional uint32			mce_kill_policy	= 19;
+	optional bool			io_flusher	= 22;
 }
 
 message task_rlimits_entry {
