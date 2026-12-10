@@ -236,6 +236,21 @@ static void tcp_nodelay(int sk, bool on)
 		pr_pwarn("Unable to set TCP_NODELAY=%d", val);
 }
 
+/* The socket is corked, so a command the peer answers has to be pushed out. */
+static inline int send_psi_flags_and_push(int sk, struct page_server_iov *pi, int flags)
+{
+	if (send_psi_flags(sk, pi, flags))
+		return -1;
+
+	tcp_nodelay(sk, true);
+	return 0;
+}
+
+static inline int send_psi_and_push(int sk, struct page_server_iov *pi)
+{
+	return send_psi_flags_and_push(sk, pi, 0);
+}
+
 static int write_fd_full(int fd, const void *buf, size_t size);
 
 /* page-server xfer */
@@ -364,13 +379,10 @@ static int open_page_server_xfer(struct page_xfer *xfer, int fd_type, unsigned l
 	xfer->parent = NULL;
 
 	pi.dst_id = xfer->dst_id;
-	if (send_psi(xfer->sk, &pi)) {
+	if (send_psi_and_push(xfer->sk, &pi)) {
 		pr_perror("Can't write to page server");
 		return -1;
 	}
-
-	/* Push the command NOW */
-	tcp_nodelay(xfer->sk, true);
 
 	if (recv_full(xfer->sk, &has_parent, sizeof(has_parent), "page-server open response")) {
 		return -1;
@@ -1508,10 +1520,8 @@ static int check_parent_server_xfer(int fd_type, unsigned long img_id)
 	pi.cmd = PS_IOV_PARENT;
 	pi.dst_id = encode_pm(fd_type, img_id);
 
-	if (send_psi(page_server_sk, &pi))
+	if (send_psi_and_push(page_server_sk, &pi))
 		return -1;
-
-	tcp_nodelay(page_server_sk, true);
 
 	if (recv_full(page_server_sk, &has_parent, sizeof(has_parent), "page-server parent response")) {
 		return -1;
@@ -2534,10 +2544,9 @@ int request_remote_pages(unsigned long img_id, unsigned long addr, unsigned long
 	};
 
 	/* Do not block the event loop while issuing an asynchronous request. */
-	if (send_psi_flags(page_server_sk, &pi, MSG_DONTWAIT))
+	if (send_psi_flags_and_push(page_server_sk, &pi, MSG_DONTWAIT))
 		return -1;
 
-	tcp_nodelay(page_server_sk, true);
 	return 0;
 }
 
