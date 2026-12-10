@@ -11,6 +11,7 @@
 #include "int.h"
 #include "types.h"
 #include "common/compiler.h"
+#include "prctl.h"
 #include <compel/asm/fpu.h>
 #include "common/lock.h"
 #include "util.h"
@@ -119,6 +120,8 @@ struct thread_restore_args {
 	unsigned long timerslack_ns;
 	bool has_personality;
 	u32 personality;
+	bool has_spec_ctrl[CR_SPEC_CTRL_NR];
+	u32 spec_ctrl[CR_SPEC_CTRL_NR];
 
 	struct thread_creds_args *creds_args;
 
