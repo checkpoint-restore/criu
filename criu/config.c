@@ -859,8 +859,7 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 			opts.ext_unix_sk = true;
 			break;
 		case 't':
-			opts.tree_id = atoi(optarg);
-			if (opts.tree_id <= 0)
+			if (xatoi(optarg, &opts.tree_id) || opts.tree_id <= 0)
 				goto bad_arg;
 			break;
 		case 'r':
@@ -890,8 +889,8 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 				if (optarg[0] == 'v')
 					/* handle -vvvvv */
 					opts.log_level += strlen(optarg) + 1;
-				else
-					opts.log_level = atoi(optarg);
+				else if (xatoi(optarg, &opts.log_level))
+					goto bad_arg;
 			} else
 				opts.log_level++;
 			break;
@@ -947,7 +946,8 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 		case 1043: {
 			int fd;
 
-			fd = atoi(optarg);
+			if (xatoi(optarg, &fd) || fd < 0)
+				goto bad_arg;
 			pr_info("Closing fd %d\n", fd);
 			close(fd);
 			break;
@@ -977,11 +977,14 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 		case 1051:
 			SET_CHAR_OPTS(addr, optarg);
 			break;
-		case 1052:
-			opts.port = atoi(optarg);
-			if (!opts.port)
+		case 1052: {
+			int port;
+
+			if (xatoi(optarg, &port) || port <= 0 || port > USHRT_MAX)
 				goto bad_arg;
+			opts.port = port;
 			break;
+		}
 		case 'j':
 			opts.shell_job = true;
 			break;
@@ -1066,9 +1069,14 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 			SET_CHAR_OPTS(lsm_profile, optarg);
 			opts.lsm_supplied = true;
 			break;
-		case 1072:
-			opts.timeout = atoi(optarg);
+		case 1072: {
+			int timeout;
+
+			if (xatoi(optarg, &timeout) || timeout < 0)
+				goto bad_arg;
+			opts.timeout = timeout;
 			break;
+		}
 		case 1076:
 			opts.lazy_pages = true;
 			break;
@@ -1120,17 +1128,16 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 				return 1;
 			break;
 		case 1088:
-			if (sscanf(optarg, "%d", &opts.status_fd) != 1) {
-				pr_err("Unable to parse a value of --status-fd\n");
-				return 1;
-			}
+			if (xatoi(optarg, &opts.status_fd) || opts.status_fd < 0)
+				goto bad_arg;
 			break;
 		case 1089:
 			break;
 		case 1090:
 			break;
 		case 1091:
-			opts.ps_socket = atoi(optarg);
+			if (xatoi(optarg, &opts.ps_socket) || opts.ps_socket < 0)
+				goto bad_arg;
 			break;
 		case 1092:
 			SET_CHAR_OPTS(tls_cacert, optarg);
