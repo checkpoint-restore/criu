@@ -37,6 +37,7 @@ TST_NOFILE	:=				\
 		unbound_sock			\
 		sched_prio00			\
 		sched_policy00			\
+		tsc00				\
 		socket_listen			\
 		socket_listen6			\
 		socket_listen4v6		\
@@ -666,6 +667,7 @@ uptime_grow:		LDLIBS += -lrt -pthread
 unlink_largefile:	CFLAGS += -D_FILE_OFFSET_BITS=64 -D_LARGEFILE64_SOURCE
 inotify_system_nodel:	CFLAGS += -DNO_DEL
 pthread00:		LDLIBS += -pthread
+tsc00:			LDLIBS += -pthread
 pthread00-pac:		CFLAGS += ${PAC_CFLAGS}
 pthread00-pac:		LDLIBS += -pthread
 pthread01:		LDLIBS += -pthread
