@@ -181,8 +181,10 @@ error_free:
 	xfree(this);
 error_close:
 	dlclose(h);
-	if (allocated)
+	if (allocated) {
+		xfree((void *)d->name);
 		xfree(d);
+	}
 	return -1;
 }
 
@@ -203,9 +205,12 @@ void cr_plugin_fini(int stage, int ret)
 				list_del(&this->link[i]);
 		}
 
-		if (this->d->version == CRIU_PLUGIN_VERSION_OLD)
+		if (this->d->version == CRIU_PLUGIN_VERSION_OLD) {
+			xfree((void *)this->d->name);
 			xfree(this->d);
+		}
 		dlclose(h);
+		xfree(this);
 	}
 }
 
