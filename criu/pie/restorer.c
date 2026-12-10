@@ -442,6 +442,32 @@ static inline int restore_timerslack(struct thread_restore_args *ta)
 	return 0;
 }
 
+static inline int restore_tagged_addr_ctrl(struct thread_restore_args *ta)
+{
+	long cur;
+	int ret;
+
+	if (!ta->has_tagged_addr_ctrl)
+		return 0;
+
+	/*
+	 * Threads inherit the setting from the thread that cloned them,
+	 * so it has to be set even when it is zero. Nothing to do if the
+	 * kernel already has the right value or has no tagged address ABI.
+	 */
+	cur = sys_prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+	if (cur == (long)ta->tagged_addr_ctrl || (cur < 0 && ta->tagged_addr_ctrl == 0))
+		return 0;
+
+	ret = sys_prctl(PR_SET_TAGGED_ADDR_CTRL, ta->tagged_addr_ctrl, 0, 0, 0);
+	if (ret) {
+		pr_err("Unable to set PR_SET_TAGGED_ADDR_CTRL(%#lx): %d\n", ta->tagged_addr_ctrl, ret);
+		return -1;
+	}
+
+	return 0;
+}
+
 static int restore_dumpable_flag(MmEntry *mme)
 {
 	int current_dumpable;
@@ -890,6 +916,7 @@ __visible long __export_restore_thread(struct thread_restore_args *args)
 	ret = ret || restore_dumpable_flag(&args->ta->mm);
 	ret = ret || restore_pdeath_sig(args);
 	ret = ret || restore_timerslack(args);
+	ret = ret || restore_tagged_addr_ctrl(args);
 	if (ret)
 		BUG();
 
@@ -2988,6 +3015,7 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	ret = ret || restore_dumpable_flag(&args->mm);
 	ret = ret || restore_pdeath_sig(args->t);
 	ret = ret || restore_timerslack(args->t);
+	ret = ret || restore_tagged_addr_ctrl(args->t);
 	ret = ret || restore_child_subreaper(args->child_subreaper);
 
 	atomic_set(&thread_inprogress, args->nr_threads);

@@ -116,6 +116,7 @@ message thread_core_entry {
 	optional uint32			cg_set		= 16;
 	optional uint64			timerslack_ns	= 17;
 	optional uint32			personality	= 18 [(criu).hex = true];
+	optional uint64			tagged_addr_ctrl	= 21 [(criu).hex = true];
 }
 
 message task_rlimits_entry {

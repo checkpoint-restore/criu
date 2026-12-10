@@ -3661,6 +3661,11 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 			thread_args[i].timerslack_ns = tcore->thread_core->timerslack_ns;
 		}
 
+		if (tcore->thread_core->has_tagged_addr_ctrl) {
+			thread_args[i].has_tagged_addr_ctrl = true;
+			thread_args[i].tagged_addr_ctrl = tcore->thread_core->tagged_addr_ctrl;
+		}
+
 		if (tcore->thread_core->has_personality) {
 			thread_args[i].has_personality = true;
 			thread_args[i].personality = tcore->thread_core->personality;
