@@ -187,6 +187,7 @@ struct parasite_dump_thread {
 	unsigned long timerslack_ns;
 	u32 personality;
 	u32 mce_kill_policy;
+	u32 tsc_mode;
 	char comm[TASK_COMM_LEN];
 	struct parasite_dump_creds creds[0];
 };
