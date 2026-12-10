@@ -208,6 +208,10 @@ static int dump_thread_common(struct parasite_dump_thread *ti)
 		ti->timerslack_ns = (unsigned long)slack;
 	}
 
+	/* Only x86 has it, elsewhere this is EINVAL and there's nothing to save. */
+	ti->tsc = 0;
+	sys_prctl(PR_GET_TSC, (unsigned long)&ti->tsc, 0, 0, 0);
+
 	ret = sys_prctl(PR_GET_NAME, (unsigned long)&ti->comm, 0, 0, 0);
 	if (ret) {
 		pr_err("Unable to get the thread name: %d\n", ret);

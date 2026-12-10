@@ -115,6 +115,8 @@ struct thread_restore_args {
 	unsigned int siginfo_n;
 
 	int pdeath_sig;
+	bool has_tsc_mode;
+	int tsc_mode;
 	bool has_timerslack_ns;
 	unsigned long timerslack_ns;
 	bool has_personality;
