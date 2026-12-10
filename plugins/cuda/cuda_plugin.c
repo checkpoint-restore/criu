@@ -344,11 +344,9 @@ static int cuda_plugin_init(int stage)
 	/* Do not touch libcuda or execute cuda-checkpoint for a CPU-only restore. */
 	if (stage == CR_PLUGIN_STAGE__RESTORE) {
 		restore_required = has_inventory_plugin(CR_PLUGIN_DESC.name);
-		if (!restore_required && device_map_option) {
-			pr_err("cuda_plugin.device-map was supplied for an image that does not require CUDA restore\n");
-			ret = -EINVAL;
-			goto error;
-		}
+		/* A container manager may pass device-map without inspecting the image. */
+		if (!restore_required && device_map_option)
+			pr_info("Ignoring cuda_plugin.device-map: the image does not require CUDA restore\n");
 		if (!restore_required)
 			return 0;
 	}
