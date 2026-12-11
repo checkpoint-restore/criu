@@ -150,6 +150,7 @@ TST_NOFILE	:=				\
 		sock_opts00			\
 		sock_opts01			\
 		sock_opts02			\
+		sock_timestamp_opts		\
 		sock_ip_opts00			\
 		sock_ip_opts01			\
 		sock_recvttl			\
