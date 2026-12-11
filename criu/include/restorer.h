@@ -43,6 +43,12 @@ struct rst_sched_param {
 	int policy;
 	int nice;
 	int prio;
+	u64 flags;
+	u64 runtime;
+	u64 deadline;
+	u64 period;
+	u32 util_min;
+	u32 util_max;
 };
 
 struct rst_rseq_param {
@@ -119,6 +125,8 @@ struct thread_restore_args {
 	unsigned long timerslack_ns;
 	bool has_personality;
 	u32 personality;
+	bool has_ioprio;
+	u32 ioprio;
 
 	struct thread_creds_args *creds_args;
 
