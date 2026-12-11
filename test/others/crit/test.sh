@@ -676,6 +676,20 @@ function run_test_legacy {
 	echo "     PASS"
 }
 
+function run_test_bpfmap {
+	# No test process has BPF maps, so build a BPF map data image by hand.
+	cat > bpfmap.json <<'EOF'
+{"magic": "BPFMAP_DATA", "entries": [
+	{"map_id": 1, "keys_bytes": 4, "values_bytes": 8, "count": 1, "extra": "AQIDBAUGBwgJCgsM\n"},
+	{"map_id": 2, "keys_bytes": 8, "values_bytes": 8, "count": 2, "extra": "EBESExQVFhcYGRobHB0eHw==\n"}]}
+EOF
+	${CRIT} encode -i bpfmap.json -o bpfmap.img || exit 1
+	${CRIT} show --nopl bpfmap.img | grep -q '<16B>' || exit 1
+	${CRIT} decode -i bpfmap.img -o bpfmap2.json || exit 1
+	${CRIT} encode -i bpfmap2.json -o bpfmap2.img || exit 1
+	cmp bpfmap.img bpfmap2.img || exit 1
+}
+
 ${CRIT} --version
 
 python3 "${CRIT_TEST_DIR}/crit_explore_tests.py"
@@ -684,6 +698,7 @@ gen_imgs
 run_test1
 run_test2
 run_test_legacy
+run_test_bpfmap
 
 # Skip compress/decompress tests if lz4 or CRIU compression is unavailable
 if PYTHONPATH="${BASE_DIR}/lib" python3 "$COMPRESSION_IMAGE_HELPER" \
