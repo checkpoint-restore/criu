@@ -58,8 +58,10 @@ int record_dumped_fd(int fd, bool is_drm)
 	if (newfd < 0)
 		return newfd;
 	struct dumped_fd *st = malloc(sizeof(struct dumped_fd));
-	if (!st)
-		return -1;
+	if (!st) {
+		close(newfd);
+		return -ENOMEM;
+	}
 	st->fd = newfd;
 	st->is_drm = is_drm;
 	list_add(&st->l, &dumped_fds);
@@ -102,7 +104,7 @@ int record_shared_bo(int handle, bool is_imported)
 	}
 	bo = malloc(sizeof(struct shared_bo));
 	if (!bo)
-		return -1;
+		return -ENOMEM;
 	bo->handle = handle;
 	bo->has_exporter = !is_imported;
 	list_add(&bo->l, &shared_bos);
@@ -147,7 +149,7 @@ int handle_for_shared_bo_fd(int fd)
 		amdgpu_device_deinitialize(h_dev);
 	}
 
-	return -1;
+	return -ENOMEM;
 }
 
 int record_completed_work(int handle, int id)
@@ -156,7 +158,7 @@ int record_completed_work(int handle, int id)
 
 	work = malloc(sizeof(struct restore_completed_work));
 	if (!work)
-		return -1;
+		return -ENOMEM;
 	work->handle = handle;
 	work->id = id;
 	list_add(&work->l, &completed_work);
