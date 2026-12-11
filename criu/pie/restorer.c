@@ -2968,6 +2968,18 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	if (restore_personality(args->t))
 		goto core_restore_end;
 
+	/*
+	 * MDWE stops memory from becoming executable later and can't be
+	 * cleared, so set it only after the last mapping change above.
+	 */
+	if (args->mdwe) {
+		ret = sys_prctl(PR_SET_MDWE, args->mdwe, 0, 0, 0);
+		if (ret) {
+			pr_err("Unable to restore MDWE 0x%x: %ld\n", args->mdwe, ret);
+			goto core_restore_end;
+		}
+	}
+
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);
 
 	rst_tcp_socks_all(args);

@@ -456,3 +456,15 @@ struct parasite_ctl *parasite_infect_seized(pid_t pid, struct pstree_item *item,
 
 	return ctl;
 }
+
+/*
+ * Without a separate .data the parasite needs an RWX mapping, which
+ * tasks with MDWE refuse, so such tasks can't be dumped on this arch.
+ */
+bool parasite_blob_wx_safe(void)
+{
+	struct parasite_blob_desc pbd = {};
+
+	parasite_setup_c_header_desc(&pbd, true);
+	return pbd.hdr.data_off != 0;
+}

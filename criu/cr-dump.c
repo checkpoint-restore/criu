@@ -575,6 +575,11 @@ static int dump_task_mm(pid_t pid, const struct proc_pid_stat *stat, const struc
 	mme.thp_disabled = misc->thp_disabled;
 	mme.has_thp_disabled = true;
 
+	if (misc->mdwe > 0) {
+		mme.mdwe = misc->mdwe;
+		mme.has_mdwe = true;
+	}
+
 	ret = -1;
 	mme.n_mm_saved_auxv = AT_VECTOR_SIZE;
 	mme.mm_saved_auxv = xmalloc(pb_repeated_size(&mme, mm_saved_auxv));
