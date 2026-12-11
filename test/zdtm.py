@@ -1874,7 +1874,7 @@ class criu:
             except Exception:
                 return False
 
-        args = ["--no-default-config", "-verbosity=0", "--feature", feature]
+        args = ["--no-default-config", "--verbosity=0", "--feature", feature]
         if opts['rootless']:
             args += ["--unprivileged"]
 
