@@ -67,8 +67,8 @@ int restore_bpfmap_data(int map_fd, uint32_t map_id, struct bpfmap_data_rst **bp
 {
 	struct bpfmap_data_rst *map_data;
 	BpfmapDataEntry *bde;
-	void *keys = NULL;
-	void *values = NULL;
+	void *keys = MAP_FAILED;
+	void *values = MAP_FAILED;
 	unsigned int count;
 	LIBBPF_OPTS(bpf_map_batch_opts, opts);
 
@@ -108,8 +108,10 @@ int restore_bpfmap_data(int map_fd, uint32_t map_id, struct bpfmap_data_rst **bp
 	return 0;
 
 err:
-	munmap(keys, bde->keys_bytes);
-	munmap(values, bde->values_bytes);
+	if (keys != MAP_FAILED)
+		munmap(keys, bde->keys_bytes);
+	if (values != MAP_FAILED)
+		munmap(values, bde->values_bytes);
 	return -1;
 }
 
@@ -150,8 +152,8 @@ int dump_one_bpfmap_data(BpfmapFileEntry *bpf, int lfd, const struct fd_parms *p
 
 	struct cr_img *img;
 	uint32_t key_size, value_size, max_entries, count;
-	void *keys = NULL, *values = NULL;
-	void *in_batch = NULL, *out_batch = NULL;
+	void *keys = MAP_FAILED, *values = MAP_FAILED;
+	void *in_batch = NULL, *out_batch = MAP_FAILED;
 	BpfmapDataEntry bde = BPFMAP_DATA_ENTRY__INIT;
 	LIBBPF_OPTS(bpf_map_batch_opts, opts);
 	int ret;
@@ -210,9 +212,12 @@ int dump_one_bpfmap_data(BpfmapFileEntry *bpf, int lfd, const struct fd_parms *p
 	return 0;
 
 err:
-	munmap(keys, key_size * max_entries);
-	munmap(values, value_size * max_entries);
-	munmap(out_batch, key_size);
+	if (keys != MAP_FAILED)
+		munmap(keys, key_size * max_entries);
+	if (values != MAP_FAILED)
+		munmap(values, value_size * max_entries);
+	if (out_batch != MAP_FAILED)
+		munmap(out_batch, key_size);
 	return -1;
 }
 
