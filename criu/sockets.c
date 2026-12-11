@@ -34,6 +34,10 @@
 #undef LOG_PREFIX
 #define LOG_PREFIX "sockets: "
 
+#ifndef SOF_TIMESTAMPING_BIND_PHC
+#define SOF_TIMESTAMPING_BIND_PHC (1 << 15)
+#endif
+
 #ifndef SOCK_DIAG_BY_FAMILY
 #define SOCK_DIAG_BY_FAMILY 20
 #endif
@@ -563,6 +567,13 @@ int restore_socket_opts(int sk, SkOptsEntry *soe)
 		pr_debug("\trestore mark %d for socket\n", soe->so_mark);
 		ret |= restore_opt(sk, SOL_SOCKET, SO_MARK, &soe->so_mark);
 	}
+	if (soe->has_so_timestamping && soe->so_timestamping) {
+		int opt = SO_TIMESTAMPING_OLD;
+
+		if (soe->has_so_timestamping_new && soe->so_timestamping_new)
+			opt = SO_TIMESTAMPING_NEW;
+		ret |= restore_opt(sk, SOL_SOCKET, opt, &soe->so_timestamping);
+	}
 	if (soe->has_so_passcred && soe->so_passcred) {
 		pr_debug("\tset passcred for socket\n");
 		ret |= restore_opt(sk, SOL_SOCKET, SO_PASSCRED, &val);
@@ -596,6 +607,18 @@ int restore_socket_opts(int sk, SkOptsEntry *soe)
 	if (soe->has_so_keepalive && soe->so_keepalive) {
 		pr_debug("\tset keepalive for socket\n");
 		ret |= restore_opt(sk, SOL_SOCKET, SO_KEEPALIVE, &val);
+	}
+	if (soe->has_so_timestamp_new && soe->so_timestamp_new) {
+		pr_debug("\tset timestamp_new for socket\n");
+		ret |= restore_opt(sk, SOL_SOCKET, SO_TIMESTAMP_NEW, &val);
+	}
+	if (soe->has_so_timestampns_new && soe->so_timestampns_new) {
+		pr_debug("\tset timestampns_new for socket\n");
+		ret |= restore_opt(sk, SOL_SOCKET, SO_TIMESTAMPNS_NEW, &val);
+	}
+	if (soe->has_so_timestampns && soe->so_timestampns) {
+		pr_debug("\tset timestampns for socket\n");
+		ret |= restore_opt(sk, SOL_SOCKET, SO_TIMESTAMPNS_OLD, &val);
 	}
 
 	/*
@@ -649,9 +672,33 @@ int do_dump_opt(int sk, int level, int name, void *val, int len)
 	return 0;
 }
 
+static int dump_opt_if_supported(int sk, int level, int name, void *val,
+				 int len, int *has_opt)
+{
+	socklen_t aux = len;
+
+	*has_opt = false;
+	if (getsockopt(sk, level, name, val, &aux) < 0) {
+		if (errno == ENOPROTOOPT || errno == EOPNOTSUPP)
+			return 0;
+		pr_perror("Can't get %d:%d opt", level, name);
+		return -1;
+	}
+
+	if (aux != len) {
+		pr_err("Len mismatch on %d:%d : %d, want %d\n", level, name,
+		       aux, len);
+		return -1;
+	}
+
+	*has_opt = true;
+	return 0;
+}
+
 int dump_socket_opts(int sk, int family, SkOptsEntry *soe)
 {
 	int ret = 0, val;
+	int timestamping = 0, timestamping_new = 0;
 	struct timeval tv;
 	struct linger so_linger = { 0, 0 };
 
@@ -713,6 +760,36 @@ int dump_socket_opts(int sk, int family, SkOptsEntry *soe)
 	ret |= dump_opt(sk, SOL_SOCKET, SO_KEEPALIVE, &val);
 	soe->has_so_keepalive = true;
 	soe->so_keepalive = val ? true : false;
+
+	val = 0;
+	ret |= dump_opt_if_supported(sk, SOL_SOCKET, SO_TIMESTAMP_NEW, &val,
+				     sizeof(val), &soe->has_so_timestamp_new);
+	soe->so_timestamp_new = val ? true : false;
+
+	val = 0;
+	ret |= dump_opt_if_supported(sk, SOL_SOCKET, SO_TIMESTAMPNS_NEW, &val,
+				     sizeof(val), &soe->has_so_timestampns_new);
+	soe->so_timestampns_new = val ? true : false;
+	if (soe->so_timestampns_new)
+		soe->so_timestamp_new = false;
+
+	ret |= dump_opt(sk, SOL_SOCKET, SO_TIMESTAMPNS_OLD, &val);
+	soe->has_so_timestampns = true;
+	soe->so_timestampns = val ? true : false;
+
+	ret |= dump_opt(sk, SOL_SOCKET, SO_TIMESTAMPING_OLD, &timestamping);
+	if (timestamping & SOF_TIMESTAMPING_BIND_PHC) {
+		pr_err("SO_TIMESTAMPING with BIND_PHC is not supported\n");
+		ret = -1;
+	}
+	soe->has_so_timestamping = true;
+	soe->so_timestamping = timestamping;
+
+	/* The NEW getter reports the flags only if the NEW ABI is selected */
+	ret |= dump_opt_if_supported(sk, SOL_SOCKET, SO_TIMESTAMPING_NEW,
+				     &timestamping_new, sizeof(timestamping_new),
+				     &soe->has_so_timestamping_new);
+	soe->so_timestamping_new = timestamping_new ? true : false;
 
 	ret |= dump_opt(sk, SOL_SOCKET, SO_OOBINLINE, &val);
 	soe->has_so_oobinline = true;
