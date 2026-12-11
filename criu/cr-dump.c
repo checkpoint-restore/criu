@@ -113,6 +113,7 @@ void free_mappings(struct vm_area_list *vma_area_list)
 	list_for_each_entry_safe(vma_area, p, &vma_area_list->h, list) {
 		if (!vma_area->file_borrowed)
 			free(vma_area->vmst);
+		free(vma_area->e->mpol_nodes);
 		free(vma_area);
 	}
 
@@ -750,6 +751,20 @@ int dump_thread_core(int pid, CoreEntry *core, const struct parasite_dump_thread
 		tc->comm = xstrdup(ti->comm);
 		if (tc->comm == NULL)
 			return -1;
+		if (ti->mempolicy >= 0) {
+			size_t n = CR_MPOL_WORDS;
+
+			while (n && !ti->mempolicy_nodes[n - 1])
+				n--;
+			tc->has_mempolicy = true;
+			tc->mempolicy = ti->mempolicy;
+			if (n) {
+				tc->mempolicy_nodes = xmemdup(ti->mempolicy_nodes, n * sizeof(u64));
+				if (!tc->mempolicy_nodes)
+					return -1;
+				tc->n_mempolicy_nodes = n;
+			}
+		}
 	}
 	if (!ret)
 		ret = seccomp_dump_thread(pid, tc);
@@ -1505,6 +1520,12 @@ static int dump_one_task(struct pstree_item *item, InventoryEntry *parent_ie)
 	ret = parasite_collect_aios(parasite_ctl, &vmas); /* FIXME -- merge with above */
 	if (ret) {
 		pr_err("Failed to check aio rings (pid: %d)\n", pid);
+		goto err_cure;
+	}
+
+	ret = parasite_dump_vma_mempolicy(parasite_ctl, &vmas);
+	if (ret) {
+		pr_err("Failed to dump NUMA policies (pid: %d)\n", pid);
 		goto err_cure;
 	}
 

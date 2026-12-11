@@ -3563,6 +3563,7 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 #endif
 
 	RST_MEM_FIXUP_PPTR(task_args->vmas);
+	RST_MEM_FIXUP_PPTR(task_args->vma_mpols);
 	RST_MEM_FIXUP_PPTR(task_args->rings);
 	RST_MEM_FIXUP_PPTR(task_args->tcp_socks);
 	RST_MEM_FIXUP_PPTR(task_args->timerfd);
@@ -3689,6 +3690,20 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 		if (tcore->thread_core->has_timerslack_ns) {
 			thread_args[i].has_timerslack_ns = true;
 			thread_args[i].timerslack_ns = tcore->thread_core->timerslack_ns;
+		}
+
+		/* Set it even when it's the default, since criu's own is inherited */
+		if (tcore->thread_core->has_mempolicy) {
+			if (kdat.has_numa) {
+				thread_args[i].has_mempolicy = true;
+				thread_args[i].mempolicy = tcore->thread_core->mempolicy;
+				memset(thread_args[i].mempolicy_nodes, 0, sizeof(thread_args[i].mempolicy_nodes));
+				memcpy(thread_args[i].mempolicy_nodes, tcore->thread_core->mempolicy_nodes,
+				       min_t(size_t, tcore->thread_core->n_mempolicy_nodes, CR_MPOL_WORDS) * sizeof(u64));
+			} else if (tcore->thread_core->mempolicy != MPOL_DEFAULT) {
+				pr_warn("This kernel has no NUMA, so thread %d loses its NUMA policy\n",
+					vpid(current));
+			}
 		}
 
 		if (tcore->thread_core->has_personality) {

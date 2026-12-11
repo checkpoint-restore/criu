@@ -688,6 +688,31 @@ static int restore_thread_common(struct thread_restore_args *args)
  * It also runs before restore_seccomp(), since the restored filter may
  * block personality(2) outright.
  */
+/*
+ * Like personality this runs after the restorer's own mappings, so they
+ * aren't placed by the restored policy. A policy that names nodes this
+ * machine doesn't have only gets a warning.
+ */
+static int restore_mempolicy(struct thread_restore_args *args)
+{
+	long ret;
+
+	if (!args->has_mempolicy)
+		return 0;
+
+	ret = sys_set_mempolicy(args->mempolicy, (unsigned long *)args->mempolicy_nodes, CR_MPOL_MAX_NODES + 1);
+	if (ret == -EINVAL) {
+		pr_warn("Can't restore NUMA policy 0x%x on this machine\n", args->mempolicy);
+		return 0;
+	}
+	if (ret) {
+		pr_err("Unable to restore NUMA policy 0x%x: %ld\n", args->mempolicy, ret);
+		return -1;
+	}
+
+	return 0;
+}
+
 static int restore_personality(struct thread_restore_args *args)
 {
 	long ret;
@@ -875,6 +900,9 @@ __visible long __export_restore_thread(struct thread_restore_args *args)
 		goto core_restore_end;
 
 	if (restore_personality(args))
+		goto core_restore_end;
+
+	if (restore_mempolicy(args))
 		goto core_restore_end;
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);
@@ -2676,6 +2704,24 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	}
 
 	/*
+	 * All VMAs are in place now. Pages that were already restored stay
+	 * where they are, the policy applies to new allocations.
+	 */
+	for (i = 0; i < args->vma_mpols_n; i++) {
+		struct restore_vma_mpol *vm = &args->vma_mpols[i];
+
+		ret = sys_mbind(vm->start, vm->len, vm->mode, (unsigned long *)vm->nodes, CR_MPOL_MAX_NODES + 1, 0);
+		if (ret == -EINVAL) {
+			pr_warn("Can't restore NUMA policy 0x%x of %lx on this machine\n", vm->mode, vm->start);
+			continue;
+		}
+		if (ret) {
+			pr_err("Unable to restore NUMA policy of %lx: %ld\n", vm->start, ret);
+			goto core_restore_end;
+		}
+	}
+
+	/*
 	 * Now when all VMAs are in their places time to set
 	 * up AIO rings.
 	 */
@@ -2966,6 +3012,9 @@ __visible long __export_restore_task(struct task_restore_args *args)
 		goto core_restore_end;
 
 	if (restore_personality(args->t))
+		goto core_restore_end;
+
+	if (restore_mempolicy(args->t))
 		goto core_restore_end;
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);

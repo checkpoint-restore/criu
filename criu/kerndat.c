@@ -1738,6 +1738,40 @@ static int kerndat_has_timer_cr_ids(void)
 	return 0;
 }
 
+static int kerndat_has_numa(void)
+{
+	int mode;
+	FILE *f;
+
+	if (syscall(SYS_get_mempolicy, &mode, NULL, 0, NULL, 0)) {
+		if (errno != ENOSYS) {
+			pr_perror("get_mempolicy failed");
+			return -1;
+		}
+		pr_debug("NUMA policies aren't supported\n");
+		return 0;
+	}
+
+	kdat.has_numa = true;
+	kdat.numa_words = CR_MPOL_WORDS;
+
+	/* "0" or "0-3": the last number is the highest possible node */
+	f = fopen("/sys/devices/system/node/possible", "r");
+	if (f) {
+		char buf[64];
+
+		if (fgets(buf, sizeof(buf), f)) {
+			char *last = strrchr(buf, '-');
+			unsigned long max = strtoul(last ? last + 1 : buf, NULL, 10);
+
+			if (max < CR_MPOL_MAX_NODES)
+				kdat.numa_words = max / 64 + 1;
+		}
+		fclose(f);
+	}
+	return 0;
+}
+
 static int kerndat_has_statmount(void)
 {
 	struct cr_statmount smbuf = {};
@@ -2231,6 +2265,10 @@ int kerndat_init(void)
 	}
 	if (!ret && kerndat_has_timer_cr_ids()) {
 		pr_err("kerndat_has_timer_cr_ids has failed when initializing kerndat.\n");
+		ret = -1;
+	}
+	if (!ret && kerndat_has_numa()) {
+		pr_err("kerndat_has_numa has failed when initializing kerndat.\n");
 		ret = -1;
 	}
 	if (!ret && kerndat_has_madv_guard()) {
