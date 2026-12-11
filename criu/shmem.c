@@ -898,13 +898,17 @@ static int dump_one_shmem(struct shmem_info *si)
 		cur = 0;
 		remaining = si->size;
 		do {
-			ret = read(fd, addr + cur, remaining);
-			if (ret <= 0) {
+			ssize_t r = read(fd, addr + cur, remaining);
+			if (r < 0) {
 				pr_perror("Can't read virtual memory");
 				goto errc;
 			}
-			remaining -= ret;
-			cur += ret;
+			if (r == 0) {
+				pr_err("Unexpected EOF reading virtual memory\n");
+				goto errc;
+			}
+			remaining -= r;
+			cur += r;
 		} while (remaining > 0);
 
 		close(fd);
