@@ -156,6 +156,7 @@ TST_NOFILE	:=				\
 		sock_recvttl_zero		\
 		sock_tcp_opts00			\
 		sock_tcp_opts01			\
+		sock_tcp_opts02			\
 		sock_uid				\
 		sk-unix-unconn			\
 		sk-unix-unconn-seqpacket	\
@@ -708,6 +709,7 @@ socket6_icmp:		CFLAGS += -DZDTM_IPV6
 sock_ip_opts01:		CFLAGS += -DZDTM_VAL_ZERO
 sock_recvttl_zero:	CFLAGS += -DZDTM_VAL_ZERO
 sock_tcp_opts01:	CFLAGS += -DZDTM_VAL_ZERO
+sock_tcp_opts02:	CFLAGS += -DZDTM_VAL_MAX
 tun_ns:			CFLAGS += -DTUN_NS
 mnt_ext_manual:		CFLAGS += -D ZDTM_EXTMAP_MANUAL
 mntns_pivot_root_ro:	CFLAGS += -DMNTNS_PIVOT_ROOT_RO
