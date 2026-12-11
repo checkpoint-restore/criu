@@ -113,6 +113,7 @@ void free_mappings(struct vm_area_list *vma_area_list)
 	list_for_each_entry_safe(vma_area, p, &vma_area_list->h, list) {
 		if (!vma_area->file_borrowed)
 			free(vma_area->vmst);
+		free(vma_area->e->anon_name);
 		free(vma_area);
 	}
 
@@ -574,6 +575,11 @@ static int dump_task_mm(pid_t pid, const struct proc_pid_stat *stat, const struc
 
 	mme.thp_disabled = misc->thp_disabled;
 	mme.has_thp_disabled = true;
+
+	if (misc->memory_merge >= 0) {
+		mme.memory_merge = misc->memory_merge > 0;
+		mme.has_memory_merge = true;
+	}
 
 	ret = -1;
 	mme.n_mm_saved_auxv = AT_VECTOR_SIZE;

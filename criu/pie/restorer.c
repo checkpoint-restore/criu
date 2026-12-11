@@ -2676,6 +2676,53 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	}
 
 	/*
+	 * All VMAs are in place now. Kernels without these features were
+	 * caught before the restore, so any error here is a real one.
+	 */
+	if (args->memory_merge >= 0) {
+		ret = sys_prctl(PR_SET_MEMORY_MERGE, args->memory_merge, 0, 0, 0);
+		if (ret) {
+			pr_err("Unable to restore KSM merging %d: %ld\n", args->memory_merge, ret);
+			goto core_restore_end;
+		}
+	}
+
+	if (args->memory_merge > 0) {
+		/* That marks every VMA mergeable, so put back the opt-outs */
+		for (i = 0; i < args->vmas_n; i++) {
+			vma_entry = args->vmas + i;
+
+			if (!vma_entry_is(vma_entry, VMA_AREA_REGULAR) || (vma_entry->madv & (1UL << MADV_MERGEABLE)))
+				continue;
+
+			ret = sys_madvise(vma_entry->start, vma_entry_len(vma_entry), MADV_UNMERGEABLE);
+			if (ret) {
+				pr_err("madvise(%" PRIx64 ", MADV_UNMERGEABLE) failed with %ld\n", vma_entry->start, ret);
+				goto core_restore_end;
+			}
+		}
+	}
+
+	for (i = 0; i < args->vma_names_n; i++) {
+		struct restore_vma_name *vn = &args->vma_names[i];
+
+		ret = sys_prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, vn->start, vn->len, (unsigned long)vn->name);
+		/*
+		 * EBADF means the VMA's file can't be named, e.g. a shared
+		 * segment from an external memory provider. Only private anon
+		 * names must always work.
+		 */
+		if (ret == -EBADF && vn->shared) {
+			pr_warn("Can't name shared VMA %lx-%lx, dropping the name\n", vn->start, vn->start + vn->len);
+			continue;
+		}
+		if (ret) {
+			pr_err("Unable to name VMA %lx-%lx: %ld\n", vn->start, vn->start + vn->len, ret);
+			goto core_restore_end;
+		}
+	}
+
+	/*
 	 * Now when all VMAs are in their places time to set
 	 * up AIO rings.
 	 */
