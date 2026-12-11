@@ -293,7 +293,7 @@ static int bpfmap_open(struct file_desc *d, int *new_fd)
 	pr_info_bpfmap("Creating and opening ", bpfe);
 
 #ifdef LEGACY_LIBBPF
-	xattr.name = xstrdup(bpfe->map_name);
+	xattr.name = bpfe->map_name;
 	xattr.map_type = bpfe->map_type;
 	xattr.map_flags = bpfe->map_flags;
 	xattr.key_size = bpfe->key_size;
