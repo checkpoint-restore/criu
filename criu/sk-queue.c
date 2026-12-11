@@ -433,12 +433,12 @@ static int dump_sk_queue_packet(int sock_fd, int sock_id, void *data, int size, 
 		return -1;
 	}
 
-	if (msg.msg_flags & MSG_TRUNC) {
+	if (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) {
 		/*
-		 * DGRAM truncated. This should not happen. But we have
-		 * to check...
+		 * DGRAM or control data truncated. This should not happen.
+		 * But we have to check...
 		 */
-		pr_err("recvmsg failed: truncated\n");
+		pr_err("recvmsg failed: truncated (flags=%#x)\n", msg.msg_flags);
 		return -1;
 	}
 
@@ -533,7 +533,7 @@ err_set_sock:
 	 */
 	if (setsockopt(sock_fd, SOL_SOCKET, SO_PEEK_OFF, &orig_peek_off, sizeof(int))) {
 		pr_perror("setsockopt failed on restore");
-		ret = -1;
+		exit_code = -1;
 	}
 err_free:
 	xfree(data);
@@ -624,7 +624,9 @@ static int send_one_pkt(int fd, struct sk_packet *pkt)
 
 	ret = sendmsg(fd, &mh, 0);
 	xfree(pkt->data);
+	pkt->data = NULL;
 	xfree(pkt->scm);
+	pkt->scm = NULL;
 	if (ret < 0) {
 		pr_perror("Failed to send packet");
 		return -1;
