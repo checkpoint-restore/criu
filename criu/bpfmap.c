@@ -152,6 +152,7 @@ int dump_one_bpfmap_data(BpfmapFileEntry *bpf, int lfd, const struct fd_parms *p
 
 	struct cr_img *img;
 	uint32_t key_size, value_size, max_entries, count;
+	size_t keys_size, values_size;
 	void *keys = MAP_FAILED, *values = MAP_FAILED;
 	void *in_batch = NULL, *out_batch = MAP_FAILED;
 	BpfmapDataEntry bde = BPFMAP_DATA_ENTRY__INIT;
@@ -163,13 +164,19 @@ int dump_one_bpfmap_data(BpfmapFileEntry *bpf, int lfd, const struct fd_parms *p
 	max_entries = bpf->max_entries;
 	count = max_entries;
 
-	keys = mmap(NULL, key_size * max_entries, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+	if (__builtin_mul_overflow(key_size, max_entries, &keys_size) ||
+	    __builtin_mul_overflow(value_size, max_entries, &values_size)) {
+		pr_err("BPF map %#x is too large to dump\n", bpf->map_id);
+		return -1;
+	}
+
+	keys = mmap(NULL, keys_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
 	if (keys == MAP_FAILED) {
 		pr_perror("Can't map memory for BPF map keys");
 		goto err;
 	}
 
-	values = mmap(NULL, value_size * max_entries, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+	values = mmap(NULL, values_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
 	if (values == MAP_FAILED) {
 		pr_perror("Can't map memory for BPF map values");
 		goto err;
@@ -190,32 +197,35 @@ int dump_one_bpfmap_data(BpfmapFileEntry *bpf, int lfd, const struct fd_parms *p
 	img = img_from_set(glob_imgset, CR_FD_BPFMAP_DATA);
 
 	bde.map_id = bpf->map_id;
-	bde.keys_bytes = (key_size * count);
-	bde.values_bytes = (value_size * count);
 	bde.count = count;
+	if (__builtin_mul_overflow(key_size, count, &bde.keys_bytes) ||
+	    __builtin_mul_overflow(value_size, count, &bde.values_bytes)) {
+		pr_err("BPF map %#x has too much data to dump\n", bpf->map_id);
+		goto err;
+	}
 
 	if (pb_write_one(img, &bde, PB_BPFMAP_DATA))
 		goto err;
 
-	if (write(img_raw_fd(img), keys, key_size * count) != (key_size * count)) {
+	if (write(img_raw_fd(img), keys, bde.keys_bytes) != bde.keys_bytes) {
 		pr_perror("Can't write BPF map's keys");
 		goto err;
 	}
-	if (write(img_raw_fd(img), values, value_size * count) != (value_size * count)) {
+	if (write(img_raw_fd(img), values, bde.values_bytes) != bde.values_bytes) {
 		pr_perror("Can't write BPF map's values");
 		goto err;
 	}
 
-	munmap(keys, key_size * max_entries);
-	munmap(values, value_size * max_entries);
+	munmap(keys, keys_size);
+	munmap(values, values_size);
 	munmap(out_batch, key_size);
 	return 0;
 
 err:
 	if (keys != MAP_FAILED)
-		munmap(keys, key_size * max_entries);
+		munmap(keys, keys_size);
 	if (values != MAP_FAILED)
-		munmap(values, value_size * max_entries);
+		munmap(values, values_size);
 	if (out_batch != MAP_FAILED)
 		munmap(out_batch, key_size);
 	return -1;
