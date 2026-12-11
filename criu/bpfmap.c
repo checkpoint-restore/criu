@@ -321,7 +321,7 @@ static int bpfmap_open(struct file_desc *d, int *new_fd)
 		pr_warn("bpfmap map_extra has non-zero value. This will not be restored.\n");
 
 	if (restore_bpfmap_data(bpfmap_fd, bpfe->map_id, bpfmap_data_hash_table))
-		return -1;
+		goto err_close;
 
 	if (bpfe->frozen) {
 		if (bpf_map_freeze(bpfmap_fd)) {
