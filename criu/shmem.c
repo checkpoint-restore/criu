@@ -30,6 +30,7 @@
 #include "namespaces.h"
 #include "asyncd.h"
 #include "extmem.h"
+#include "pidfd-store.h"
 
 #ifndef SEEK_DATA
 #define SEEK_DATA 3
@@ -157,6 +158,10 @@ static bool is_shmem_tracking_en(void)
 {
 	static bool is_inited = false;
 	static bool is_enabled = false;
+
+	/* Shmem IDs need not survive a restore. */
+	if (pidfd_store_from_restore())
+		return false;
 
 	if (!is_inited) {
 		is_enabled = (bool)getenv("CRIU_TRACK_SHMEM");

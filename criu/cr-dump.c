@@ -1336,7 +1336,7 @@ static int pre_dump_one_task(struct pstree_item *item, InventoryEntry *parent_ie
 	 * This pidfd will be used in the next pre-dump/dump iteration
 	 * in detect_pid_reuse().
 	 */
-	ret = pidfd_store_add(pid);
+	ret = pidfd_store_add(pid, 0);
 	if (ret)
 		goto err;
 
