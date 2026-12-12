@@ -303,6 +303,7 @@ TST_NOFILE	:=				\
 		memfd04				\
 		memfd05				\
 		memfd06				\
+		memfd07				\
 		shmemfd				\
 		shmemfd-priv			\
 		time				\
