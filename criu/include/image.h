@@ -103,6 +103,7 @@
 #define VMA_AREA_UPROBES	(1U << 17)
 #define VMA_AREA_NOT_ACCOUNTABLE (1U << 18)
 
+#define VMA_UFFD	  (1U << 26)
 #define VMA_EXT_PLUGIN	  (1U << 27)
 #define VMA_CLOSE	  (1U << 28)
 #define VMA_NO_PROT_WRITE (1U << 29)
