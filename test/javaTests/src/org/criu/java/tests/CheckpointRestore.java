@@ -95,7 +95,8 @@ public class CheckpointRestore {
 		BufferedReader pidReader = new BufferedReader(new FileReader(pidfile));
 		String pid = pidReader.readLine();
 		pidReader.close();
-		return pid;
+		/* RuntimeMXBean.getName() gives "pid@hostname" */
+		return pid.split("@")[0];
 	}
 
 	/**
