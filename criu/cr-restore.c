@@ -91,6 +91,7 @@
 #include "bpfmap.h"
 #include "apparmor.h"
 #include "pidfd.h"
+#include "pidfd-store.h"
 
 #include "parasite-syscall.h"
 #include "files-reg.h"
@@ -1997,6 +1998,29 @@ static void finalize_restore(void)
 	}
 }
 
+/*
+ * This must run after removing the restorer but before any task can
+ * execute user code. In particular, track writes by the pre-resume hook.
+ */
+static int track_restored_memory(void)
+{
+	struct pstree_item *item;
+
+	if (!opts.track_mem || !pidfd_store_ready())
+		return 0;
+
+	for_each_pstree_item(item) {
+		if (!task_alive(item))
+			continue;
+		if (do_task_reset_dirty_track(item->pid->real) ||
+		    pidfd_store_add(item->pid->real, vpid(item))) {
+			pr_err("Cannot track restored task %d\n", item->pid->real);
+			return -1;
+		}
+	}
+	return 0;
+}
+
 static int finalize_restore_detach(void)
 {
 	struct pstree_item *item;
@@ -2377,6 +2401,9 @@ skip_ns_bouncing:
 
 	finalize_restore();
 
+	if (track_restored_memory())
+		goto out_kill_network_unlocked;
+
 	/* just before releasing threads we have to restore rseq_cs */
 	if (restore_rseq_cs())
 		pr_err("Unable to restore rseq_cs state\n");
@@ -2551,6 +2578,17 @@ int cr_restore_tasks(void)
 
 	if (check_img_inventory(/* restore = */ true) < 0)
 		return -1;
+
+	if (opts.track_mem && pidfd_store_ready()) {
+		if (opts.auto_dedup || opts.lazy_pages || opts.stream) {
+			pr_err("Restore tracking requires intact, local parent images\n");
+			return -1;
+		}
+		if (!dump_criu_run_id[0] || dump_criu_run_id[0] == NO_DUMP_CRIU_RUN_ID) {
+			pr_err("Restore tracking requires a dump ID in the inventory\n");
+			return -1;
+		}
+	}
 
 	if (init_stats(RESTORE_STATS))
 		return -1;

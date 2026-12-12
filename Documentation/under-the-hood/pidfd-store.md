@@ -29,6 +29,39 @@ In each subsequent `pre-dump` or the final `dump` command:
 4.  If the pidfd is still valid, CRIU knows it is the same process and can safely perform an incremental memory dump.
 5.  If the pidfd is invalid or missing, CRIU detects a **PID reuse** event and treats the process as entirely new, performing a full dump to maintain consistency.
 
+## Incremental dump after restore
+
+An RPC client can restore the same checkpoint into several independent
+branches. Allocate a fresh, unbound `AF_UNIX`, `SOCK_DGRAM` socket for each
+branch and keep it open until the next dump. Use the same CRIU version
+and PID namespace for both calls.
+
+1. Restore from `base/` with `track_mem = true` and `pidfd_store_sk` set
+   to the socket FD. CRIU clears soft-dirty bits before releasing the
+   restored tasks. Each pidfd is queued with the task's virtual PID and
+   the dump ID from the image inventory.
+2. Dump the restored tree to a sibling directory, e.g. `branch/`, with
+   `track_mem = true`, the same `pidfd_store_sk` and
+   `parent_img = "../base"`. The dump consumes the queued records.
+3. To branch again, restore from either directory with a new socket.
+   Keep all ancestor images intact for as long as descendants need them.
+
+Only clean private anonymous pages covered by the matching parent pagemap
+can be inherited. New tasks, reused PIDs and mismatched dump IDs cause
+the affected tasks to dump their pages normally. An empty store with a
+parent is an error. Discard the socket after a failed operation.
+
+This requires soft-dirty tracking and local images with a dump ID.
+Do not reset soft-dirty bits between calls, including through another
+tracked dump or a write to `/proc/PID/clear_refs`. Avoid modifying task
+memory in post-restore hooks that run before tracking starts. Auto-dedup,
+lazy restore and image streaming are unsupported. The CLI alone cannot
+pass a pidfd store.
+
+See the [RPC test](../../test/others/mem-snap/run-restore.py) for a
+complete example. Run it as root on a test machine with
+`make -C test/others/mem-snap run-restore` after building CRIU and pycriu.
+
 ## Kernel Requirements
 
 The Pidfd Store requires modern kernel features (automatically detected via [Kerndat](kerndat.md)):
