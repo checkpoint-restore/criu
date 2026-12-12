@@ -430,6 +430,9 @@ run_non_shardable_tests() {
 
 	./test/zdtm.py run -t zdtm/transition/pid_reuse --pre 2 # start time based pid reuse detection
 	./test/zdtm.py run -t zdtm/transition/pidfd_store_sk --rpc --pre 2 # pidfd based pid reuse detection
+	if criu/criu check --feature pidfd_store && criu/criu check --feature mem_dirty_track; then
+		make -C test/others/mem-snap run-restore
+	fi
 
 	./test/zdtm.py run -t zdtm/static/socket-tcp-local --norst
 

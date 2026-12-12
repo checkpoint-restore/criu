@@ -13,15 +13,30 @@
 #include "log.h"
 #include "util.h"
 #include "pidfd-store.h"
+#include "pidfd.h"
+#include "fdinfo.h"
 #include "sockets.h"
 
-struct pidfd_entry {
+/*
+ * A pre-dump sends just pid. A restore also identifies the image set
+ * and the task's pagemap within it. The same checkpoint can be restored
+ * into multiple PID namespaces, each with its own store.
+ */
+struct pidfd_record {
 	pid_t pid;
+	pid_t vpid;
+	char image_id[RUN_ID_HASH_LENGTH];
+};
+
+struct pidfd_entry {
+	struct pidfd_record record;
 	int pidfd;
 	struct hlist_node hash; /* To lookup pidfd by pid */
 };
 
 static int pidfd_store_sk = -1;
+static bool from_restore;
+
 #define PIDFD_HASH_SIZE 32
 static struct hlist_head pidfd_hash[PIDFD_HASH_SIZE];
 
@@ -88,11 +103,14 @@ int init_pidfd_store_sk(pid_t pid, int sk)
 		goto err;
 	}
 
+	if (opts.mode == CR_RESTORE && opts.track_mem && addrlen != sizeof(sa_family_t)) {
+		pr_err("Restore memory tracking requires a fresh pidfd store\n");
+		goto err;
+	}
+
 	/*
-	 * Unnamed socket needs to be initialized and connected to itself.
-	 * This only occurs once in the first predump, after the socket is
-	 * bound, addrlen will be sizeof(struct sockaddr_un).
-	 * This is similar to how fdstore_init() works.
+	 * The first pre-dump or tracked restore connects the unnamed
+	 * socket to itself. Subsequent requests reuse that connection.
 	 */
 	if (addrlen == sizeof(sa_family_t)) {
 		if (sk_setbufs(pidfd_store_sk, buf)) {
@@ -136,6 +154,7 @@ void free_pidfd_store(void)
 		INIT_HLIST_HEAD(&pidfd_hash[i]);
 	}
 
+	from_restore = false;
 	close_safe(&pidfd_store_sk);
 }
 
@@ -153,16 +172,16 @@ int init_pidfd_store_hash(void)
 
 	/*
 	 * Drain all queued pidfd entries in pidfd_store_sk from
-	 * the last predump into pidfd_hash.
+	 * the last pre-dump or restore into pidfd_hash.
 	 */
 	cnt = 0;
 	while (1) {
-		entry = xmalloc(sizeof(struct pidfd_entry));
+		entry = xzalloc(sizeof(*entry));
 		if (entry == NULL)
 			goto err;
 		INIT_HLIST_NODE(&entry->hash);
 
-		ret = __recv_fds(pidfd_store_sk, &entry->pidfd, 1, &entry->pid, sizeof(pid_t), MSG_DONTWAIT);
+		ret = __recv_fds(pidfd_store_sk, &entry->pidfd, 1, &entry->record, sizeof(entry->record), MSG_DONTWAIT);
 		if (ret == -EAGAIN || ret == -EWOULDBLOCK) {
 			/* No more fds to read */
 			xfree(entry);
@@ -173,14 +192,27 @@ int init_pidfd_store_hash(void)
 			goto err;
 		}
 
+		if (entry->record.pid <= 0) {
+			pr_err("Invalid pidfd store entry\n");
+			close(entry->pidfd);
+			xfree(entry);
+			goto err;
+		}
+		if (entry->record.vpid)
+			from_restore = true;
 		cnt++;
-		hlist_add_head(&entry->hash, &pidfd_hash[entry->pid % PIDFD_HASH_SIZE]);
+		hlist_add_head(&entry->hash, &pidfd_hash[entry->record.pid % PIDFD_HASH_SIZE]);
 	}
 
 err:
 	free_pidfd_store();
 	return -1;
 check_empty:
+	if (from_restore && opts.auto_dedup) {
+		pr_err("Auto-dedup would modify the shared restore image\n");
+		goto err;
+	}
+
 	/*
 	 * If no pidfds exist in pidfd_store. This would cause full page
 	 * dumps which goes against the purpose of the pidfd store.
@@ -202,7 +234,7 @@ static struct pidfd_entry *find_pidfd_entry_by_pid(pid_t pid)
 
 	chain = &pidfd_hash[pid % PIDFD_HASH_SIZE];
 	hlist_for_each_entry(entry, chain, hash) {
-		if (entry->pid == pid)
+		if (entry->record.pid == pid)
 			return entry;
 	}
 
@@ -238,8 +270,9 @@ static int check_pidfd_entry_state(struct pidfd_entry *entry)
 	}
 }
 
-int pidfd_store_add(pid_t pid)
+int pidfd_store_add(pid_t pid, pid_t vpid)
 {
+	struct pidfd_record record = { .pid = pid, .vpid = vpid };
 	int pidfd, entry_state;
 	struct pidfd_entry *entry;
 
@@ -279,7 +312,9 @@ int pidfd_store_add(pid_t pid)
 		pidfd = entry->pidfd;
 	}
 
-	if (send_fds(pidfd_store_sk, NULL, 0, &pidfd, 1, &pid, sizeof(pid_t))) {
+	if (vpid)
+		memcpy(record.image_id, dump_criu_run_id, sizeof(record.image_id));
+	if (send_fds(pidfd_store_sk, NULL, 0, &pidfd, 1, &record, vpid ? sizeof(record) : sizeof(pid))) {
 		pr_perror("Can't send pidfd %d of pid %d", pidfd, pid);
 		if (!entry)
 			close(pidfd);
@@ -297,7 +332,7 @@ int pidfd_store_add(pid_t pid)
  * 0 - task still running
  * -1 - error
  */
-int pidfd_store_check_pid_reuse(pid_t pid)
+int pidfd_store_check_pid_reuse(pid_t pid, pid_t vpid, const char *parent_id)
 {
 	struct pidfd_entry *entry;
 	int ret;
@@ -312,6 +347,21 @@ int pidfd_store_check_pid_reuse(pid_t pid)
 		return 1;
 	}
 
+	if (from_restore) {
+		struct pidfd_dump_info info = { .pidfe = PIDFD_ENTRY__INIT };
+
+		/*
+		 * A live pidfd alone does not identify a checkpoint or the
+		 * task's PID as seen from the current dump namespace.
+		 */
+		if (!parent_id || entry->record.vpid != vpid ||
+		    strncmp(entry->record.image_id, parent_id, sizeof(entry->record.image_id)) ||
+		    parse_fdinfo(entry->pidfd, FD_TYPES__PIDFD, &info) || info.pid != pid) {
+			pr_info("No matching restore for pid %d, dumping all pages\n", pid);
+			return 1;
+		}
+	}
+
 	ret = check_pidfd_entry_state(entry);
 	if (ret == -1)
 		pr_err("Failed to get pidfd entry state for pid %d\n", pid);
@@ -324,4 +374,9 @@ int pidfd_store_check_pid_reuse(pid_t pid)
 bool pidfd_store_ready(void)
 {
 	return pidfd_store_sk != -1;
+}
+
+bool pidfd_store_from_restore(void)
+{
+	return from_restore;
 }
