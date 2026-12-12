@@ -1472,6 +1472,7 @@ int cr_service_work(int sk)
 
 more:
 	opts.mode = CR_SWRK;
+	log_reset_first_err();
 
 	if (recv_criu_msg(sk, &msg) != 0) {
 		pr_perror("Can't recv request");

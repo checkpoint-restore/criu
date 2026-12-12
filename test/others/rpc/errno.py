@@ -209,6 +209,32 @@ class test:
 
         print('Success')
 
+    def keep_open_first_err(self):
+        print('Receive each request\'s own error on a keep_open connection')
+
+        # A failed CPUINFO request keeps the connection open
+        self.connect()
+
+        req = self.get_base_req()
+        req.type = rpc.CPUINFO_CHECK
+        req.keep_open = True
+        req.opts.images_dir_fd = -1
+        self.s.send(req.SerializeToString())
+        resp = self.recv_resp()
+        if resp.success:
+            raise Exception('Unexpected success = True')
+
+        req.opts.images_dir_fd = self.imgs_fd
+        req.opts.log_file = "../cpuinfo.log"
+        self.s.send(req.SerializeToString())
+        resp = self.recv_resp()
+        self.s.close()
+
+        self.check_resp(resp, rpc.CPUINFO_CHECK, None,
+                        "No subdirs are allowed in log_file name")
+
+        print('Success')
+
     def run(self):
         self.no_process()
         self.process_exists()
@@ -217,6 +243,7 @@ class test:
         self.bad_request()
         self.child_first_err()
         self.swrk_first_err()
+        self.keep_open_first_err()
 
 
 t = test()
