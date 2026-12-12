@@ -3064,6 +3064,19 @@ static int get_mp_mountpoint(char *mountpoint, struct mount_info *mi, char *root
 	return 0;
 }
 
+/* fscontext=, defcontext= and rootcontext= also contain "context=" */
+static char *find_context_opt(char *mount_opts)
+{
+	char *opt;
+
+	for (opt = strstr(mount_opts, CONTEXT_OPT); opt; opt = strstr(opt + 1, CONTEXT_OPT)) {
+		if (opt == mount_opts || opt[-1] == ',')
+			return opt;
+	}
+
+	return NULL;
+}
+
 static char *mount_update_lsm_context(char *mount_opts)
 {
 	cleanup_free char *before_context = NULL;
@@ -3074,7 +3087,7 @@ static char *mount_update_lsm_context(char *mount_opts)
 	char *new_options;
 	int ret;
 
-	old_context = strstr(mount_opts, CONTEXT_OPT);
+	old_context = find_context_opt(mount_opts);
 
 	if (!old_context || !opts.lsm_mount_context)
 		return xstrdup(mount_opts);
