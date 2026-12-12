@@ -396,6 +396,7 @@ TST_FILE	=				\
 		file_append			\
 		cow01				\
 		cow03				\
+		cow04				\
 		fdt_shared			\
 		sockets00			\
 		sockets00-seqpacket		\
