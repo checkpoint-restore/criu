@@ -67,6 +67,7 @@ TST_NOFILE	:=				\
 		ptrace_sig			\
 		pidfd_self			\
 		pidfd_of_thread			\
+		sk-tcp-mmap			\
 		pidfd_dead			\
 		pidfd_diffdead			\
 		pidfd_child			\
