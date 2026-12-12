@@ -582,7 +582,11 @@ static int setup_opts_from_req(int sk, CriuOpts *req)
 	}
 
 	if (req->ps) {
-		opts.port = (short)req->ps->port;
+		if (req->ps->port < 0 || req->ps->port > USHRT_MAX) {
+			pr_err("Invalid page server port %d\n", req->ps->port);
+			goto err;
+		}
+		opts.port = req->ps->port;
 
 		if (req->ps->address) {
 			SET_CHAR_OPTS(addr, req->ps->address);
