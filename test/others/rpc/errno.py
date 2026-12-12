@@ -225,6 +225,21 @@ class test:
 
         print('Success')
 
+    def bad_ps_port(self):
+        print('Try to send page server ports out of range')
+
+        for port in (-1, 65536):
+            req = self.get_base_req()
+            req.type = rpc.DUMP
+            req.opts.ps.port = port
+
+            self.send_req(req)
+            resp = self.recv_resp()
+
+            self.check_resp(resp, rpc.DUMP, errno.EBADRQC, "Invalid page server port")
+
+        print('Success')
+
     def run(self):
         self.no_process()
         self.process_exists()
@@ -234,6 +249,7 @@ class test:
         self.child_first_err()
         self.swrk_first_err()
         self.bad_keep_open()
+        self.bad_ps_port()
 
 
 t = test()
