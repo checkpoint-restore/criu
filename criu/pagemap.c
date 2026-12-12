@@ -105,7 +105,14 @@ int dedup_one_iovec(struct page_read *pr, unsigned long off, unsigned long len)
 		if (!pr->pe)
 			return -1;
 		piov_end = pr->pe->vaddr + pagemap_len(pr->pe);
-		if (!pagemap_in_parent(pr->pe)) {
+		/*
+		 * Only PE_PRESENT entries have page data in pages-*.img.
+		 * PE_LAZY-only entries (neither PE_PRESENT nor PE_PARENT)
+		 * do not advance pr->pi_off, so pr->pi_off points at the next
+		 * present entry's data; punching here would destroy those
+		 * adjacent pages.
+		 */
+		if (pagemap_present(pr->pe) && !pagemap_in_parent(pr->pe)) {
 			/*
 			 * Skip hole-punching for compressed entries.
 			 * fallocate(PUNCH_HOLE) zeroes whole filesystem
@@ -1889,7 +1896,8 @@ static int process_async_reads_ctx(struct page_read *pr,
 			goto err;
 		}
 
-		if (opts.auto_dedup && piov->storage != VMA_IO_PACKED_RAW &&
+		if (opts.auto_dedup && !pr->disable_dedup &&
+		    piov->storage != VMA_IO_PACKED_RAW &&
 		    punch_hole(pr, piov->from, ret, false))
 			goto err;
 
