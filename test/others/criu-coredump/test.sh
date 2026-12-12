@@ -52,3 +52,6 @@ fi
 
 gen_imgs
 run_test
+
+echo "= Test memory contents"
+CRIU=$CRIU CRIU_COREDUMP=$CRIU_COREDUMP ./test_memory.py || exit $?
