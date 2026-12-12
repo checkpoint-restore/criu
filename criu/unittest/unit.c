@@ -688,6 +688,44 @@ static void test_vma_pagesize(void)
 	assert(vma_entry_pagesize(&vma) == 0);
 }
 
+static void test_feature_option(void)
+{
+	bool usage_error = true;
+	bool has_exec_cmd = false;
+	char *list_argv[] = {
+		(char *)"criu",
+		(char *)"--no-default-config",
+		(char *)"check",
+		(char *)"--feature",
+		(char *)"list",
+		NULL,
+	};
+	char *valid_argv[] = {
+		(char *)"criu",
+		(char *)"--no-default-config",
+		(char *)"check",
+		(char *)"--feature",
+		(char *)"mnt_id",
+		NULL,
+	};
+	char *invalid_argv[] = {
+		(char *)"criu",
+		(char *)"--no-default-config",
+		(char *)"check",
+		(char *)"--feature",
+		(char *)"invalid",
+		NULL,
+	};
+
+	assert(init_opts() == 0);
+	assert(parse_options(5, list_argv, &usage_error, &has_exec_cmd,
+			     PARSING_GLOBAL_CONF) == 3);
+	assert(parse_options(5, valid_argv, &usage_error, &has_exec_cmd,
+			     PARSING_GLOBAL_CONF) == 0);
+	assert(parse_options(5, invalid_argv, &usage_error, &has_exec_cmd,
+			     PARSING_GLOBAL_CONF) == 1);
+}
+
 int main(int argc, char *argv[], char *envp[])
 {
 	char **configuration;
@@ -701,6 +739,7 @@ int main(int argc, char *argv[], char *envp[])
 	test_pagemap_offset_alignment();
 	test_plugin_dispatch_all();
 	test_plugin_options();
+	test_feature_option();
 	test_extmem();
 	test_vma_pagesize();
 

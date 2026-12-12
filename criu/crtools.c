@@ -139,6 +139,8 @@ int main(int argc, char *argv[], char *envp[])
 		return 1;
 	if (ret == 2)
 		goto usage;
+	if (ret == 3)
+		return 0;
 	if (optind >= argc) {
 		pr_err("command is required\n");
 		goto usage;
@@ -520,7 +522,7 @@ usage:
 	       "  --extra               add check for extra kernel features\n"
 	       "  --experimental        add check for experimental kernel features\n"
 	       "  --all                 same as --extra --experimental\n"
-	       "  --feature FEAT        only check a particular feature, one of:");
+	       "  --feature FEAT        only check a particular feature, one of (or 'list'):\n");
 	pr_check_features("                            ", ", ", 80);
 	pr_msg("\n"
 	       "* Logging:\n"

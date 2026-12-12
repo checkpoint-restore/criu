@@ -105,4 +105,8 @@ $CRIU check --file-validation filesizefilesize
 $CRIU dump --file-validation filesize
 $CRIU restore --file-validation buildid
 $CRIU check --file-validation buildid --deprecated
+$CRIU check --no-default-config --feature list | grep -qw mnt_id || exit 1
+if $CRIU check --no-default-config --feature invalid_feature; then
+	exit 1
+fi
 exit 0

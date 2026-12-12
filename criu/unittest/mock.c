@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/types.h>
 
@@ -32,6 +33,10 @@ bool add_skip_mount(const char *mountpoint)
 
 int check_add_feature(char *feat)
 {
+	if (!strcmp(feat, "list"))
+		return 1;
+	if (!strcmp(feat, "invalid"))
+		return -1;
 	return 0;
 }
 

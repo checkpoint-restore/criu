@@ -673,8 +673,9 @@ static int parse_image_io_mode(struct cr_options *opts, const char *optarg)
  * parsing as well as the configuration file parsing happens here.
  * This used to be all part of main() and to integrate the new code flow
  * in main() this function (parse_options()) returns '0' if everything is
- * correct, '1' if something failed and '2' if the CRIU help text should
- * be displayed.
+ * correct, '1' if something failed, '2' if the CRIU help text should be
+ * displayed, and '3' if options requested an informational exit (such as
+ * listing checkable features) without running a command.
  */
 int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, int state)
 {
@@ -1036,7 +1037,7 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 			if (ret < 0) /* invalid kernel feature name */
 				return 1;
 			if (ret > 0) /* list kernel features and exit */
-				return 0;
+				return 3;
 			break;
 		case 1064:
 			if (!add_skip_mount(optarg)) {
