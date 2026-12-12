@@ -36,6 +36,12 @@ message sk_opts_entry {
 	optional uint32		so_linger	= 24;
 
 	optional uint32		so_buf_lock	= 25;
+
+	optional bool		so_timestamp_new	= 26;
+	optional bool		so_timestampns	= 27;
+	optional bool		so_timestampns_new	= 28;
+	optional uint32		so_timestamping	= 29;
+	optional bool		so_timestamping_new	= 30;
 }
 
 enum sk_shutdown {

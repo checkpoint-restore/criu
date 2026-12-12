@@ -661,4 +661,21 @@ struct cr_statx {
 #define STATX_DIO_READ_ALIGN	0x00020000U	/* Want/got dio read alignment info */
 #endif
 
+/* Not defined by older libc/UAPI headers; values are common to all supported arches */
+#ifndef SO_TIMESTAMP_NEW
+#define SO_TIMESTAMP_NEW	63
+#endif
+#ifndef SO_TIMESTAMPNS_OLD
+#define SO_TIMESTAMPNS_OLD	35
+#endif
+#ifndef SO_TIMESTAMPNS_NEW
+#define SO_TIMESTAMPNS_NEW	64
+#endif
+#ifndef SO_TIMESTAMPING_OLD
+#define SO_TIMESTAMPING_OLD	37
+#endif
+#ifndef SO_TIMESTAMPING_NEW
+#define SO_TIMESTAMPING_NEW	65
+#endif
+
 #endif /* __CR_UTIL_H__ */
