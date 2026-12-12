@@ -446,6 +446,9 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_TCLASS, &ioe->tclass);
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVTCLASS, &ioe->recvtclass);
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVERR, &ioe->ipv6_recverr);
+		ret |= dump_opt(sk, SOL_IPV6, IPV6_MTU_DISCOVER, &ioe->ipv6_mtu_discover);
+		ioe->has_ipv6_mtu_discover = true;
+		ret |= dump_opt(sk, SOL_IPV6, IPV6_DONTFRAG, &ioe->dontfrag);
 	} else {
 		ret |= dump_opt(sk, SOL_IP, IP_FREEBIND, &ioe->freebind);
 		ret |= dump_opt(sk, SOL_IP, IP_PKTINFO, &ioe->pktinfo);
@@ -458,6 +461,8 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 		ret |= dump_opt(sk, SOL_IP, IP_RECVTOS, &ioe->recvtos);
 		ret |= dump_opt(sk, SOL_IP, IP_RECVTTL, &ioe->recvttl);
 		ret |= dump_opt(sk, SOL_IP, IP_RECVERR, &ioe->recverr);
+		ret |= dump_opt(sk, SOL_IP, IP_MTU_DISCOVER, &ioe->mtu_discover);
+		ioe->has_mtu_discover = true;
 		ret |= dump_ip_checksum(sk, ioe);
 	}
 
@@ -471,6 +476,7 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 	ioe->has_recvtclass = !!ioe->recvtclass;
 	ioe->has_recverr = !!ioe->recverr;
 	ioe->has_ipv6_recverr = !!ioe->ipv6_recverr;
+	ioe->has_dontfrag = !!ioe->dontfrag;
 
 	return ret;
 }
@@ -888,6 +894,10 @@ int restore_ip_opts(int sk, int family, int proto, IpOptsEntry *ioe)
 			ret |= restore_opt(sk, SOL_IPV6, IPV6_RECVTCLASS, &ioe->recvtclass);
 		if (ioe->has_ipv6_recverr)
 			ret |= restore_opt(sk, SOL_IPV6, IPV6_RECVERR, &ioe->ipv6_recverr);
+		if (ioe->has_ipv6_mtu_discover)
+			ret |= restore_opt(sk, SOL_IPV6, IPV6_MTU_DISCOVER, &ioe->ipv6_mtu_discover);
+		if (ioe->has_dontfrag)
+			ret |= restore_opt(sk, SOL_IPV6, IPV6_DONTFRAG, &ioe->dontfrag);
 	} else {
 		if (ioe->has_freebind)
 			ret |= restore_opt(sk, SOL_IP, IP_FREEBIND, &ioe->freebind);
@@ -905,6 +915,8 @@ int restore_ip_opts(int sk, int family, int proto, IpOptsEntry *ioe)
 		ret |= restore_opt(sk, SOL_IP, IP_RECVTTL, &ioe->recvttl);
 	if (ioe->has_recverr)
 		ret |= restore_opt(sk, SOL_IP, IP_RECVERR, &ioe->recverr);
+	if (ioe->has_mtu_discover)
+		ret |= restore_opt(sk, SOL_IP, IP_MTU_DISCOVER, &ioe->mtu_discover);
 	if (ioe->has_checksum)
 		ret |= restore_opt(sk, SOL_IP, IP_CHECKSUM, &ioe->checksum);
 
