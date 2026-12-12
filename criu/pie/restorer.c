@@ -442,6 +442,22 @@ static inline int restore_timerslack(struct thread_restore_args *ta)
 	return 0;
 }
 
+static int restore_tsc(struct thread_restore_args *ta)
+{
+	int ret;
+
+	if (!ta->has_tsc_mode)
+		return 0;
+
+	ret = sys_prctl(PR_SET_TSC, ta->tsc_mode, 0, 0, 0);
+	if (ret) {
+		pr_err("Unable to set PR_SET_TSC(%d): %d\n", ta->tsc_mode, ret);
+		return -1;
+	}
+
+	return 0;
+}
+
 static int restore_dumpable_flag(MmEntry *mme)
 {
 	int current_dumpable;
@@ -890,6 +906,7 @@ __visible long __export_restore_thread(struct thread_restore_args *args)
 	ret = ret || restore_dumpable_flag(&args->ta->mm);
 	ret = ret || restore_pdeath_sig(args);
 	ret = ret || restore_timerslack(args);
+	ret = ret || restore_tsc(args);
 	if (ret)
 		BUG();
 
@@ -2988,6 +3005,7 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	ret = ret || restore_dumpable_flag(&args->mm);
 	ret = ret || restore_pdeath_sig(args->t);
 	ret = ret || restore_timerslack(args->t);
+	ret = ret || restore_tsc(args->t);
 	ret = ret || restore_child_subreaper(args->child_subreaper);
 
 	atomic_set(&thread_inprogress, args->nr_threads);

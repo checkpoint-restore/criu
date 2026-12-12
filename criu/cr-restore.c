@@ -3686,6 +3686,11 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 			goto err;
 		}
 
+		if (tcore->thread_core->has_tsc_mode) {
+			thread_args[i].has_tsc_mode = true;
+			thread_args[i].tsc_mode = tcore->thread_core->tsc_mode;
+		}
+
 		if (tcore->thread_core->has_timerslack_ns) {
 			thread_args[i].has_timerslack_ns = true;
 			thread_args[i].timerslack_ns = tcore->thread_core->timerslack_ns;
