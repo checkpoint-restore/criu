@@ -930,7 +930,7 @@ unsigned long arch_shmat(int shmid, void *shmaddr, int shmflg, unsigned long siz
 static unsigned long restore_mapping(VmaEntry *vma_entry)
 {
 	int prot = vma_entry->prot;
-	int flags = vma_entry->flags | MAP_FIXED;
+	int flags = vma_entry_mmap_flags(vma_entry) | MAP_FIXED;
 	unsigned long addr;
 
 	if (vma_entry_is(vma_entry, VMA_AREA_SYSVIPC)) {
@@ -2424,6 +2424,33 @@ static int restore_madv_guard_regions(struct task_restore_args *args)
 }
 
 /*
+ * VMAs locked with MLOCK_ONFAULT are mapped without MAP_LOCKED, see
+ * vma_entry_mmap_flags(). Lock them now that their contents are restored,
+ * so that only the pages present at dump time are resident and locked.
+ */
+static int restore_lockonfault_vmas(struct task_restore_args *args)
+{
+	int i;
+
+	for (i = 0; i < args->vmas_n; i++) {
+		VmaEntry *vma_entry = args->vmas + i;
+		long ret;
+
+		if (!vma_entry_is(vma_entry, VMA_AREA_LOCKONFAULT))
+			continue;
+
+		ret = sys_mlock2(vma_entry->start, vma_entry_len(vma_entry), MLOCK_ONFAULT);
+		if (ret) {
+			pr_err("mlock2(%" PRIx64 ", %" PRIu64 ", MLOCK_ONFAULT) failed with %ld\n", vma_entry->start,
+			       vma_entry_len(vma_entry), ret);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+/*
  * The main routine to restore task via sigreturn.
  * This one is very special, we never return there
  * but use sigreturn facility to restore core registers
@@ -2714,6 +2741,14 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	 * Restore madvise(MADV_GUARD_INSTALL)
 	 */
 	ret = restore_madv_guard_regions(args);
+	if (ret)
+		goto core_restore_end;
+
+	/*
+	 * Lock the MLOCK_ONFAULT VMAs, after the guard regions, since those
+	 * can't be installed into a locked VMA.
+	 */
+	ret = restore_lockonfault_vmas(args);
 	if (ret)
 		goto core_restore_end;
 

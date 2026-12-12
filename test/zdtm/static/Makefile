@@ -170,6 +170,7 @@ TST_NOFILE	:=				\
 		maps10				\
 		maps11				\
 		mlock_setuid			\
+		mlock_onfault			\
 		xids00				\
 		groups				\
 		pdeath_sig			\
