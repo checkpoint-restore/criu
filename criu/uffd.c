@@ -45,6 +45,7 @@
 #include "util.h"
 #include "namespaces.h"
 #include "fdinfo.h"
+#include "fault-injection.h"
 #include "pidfd.h"
 #include "images/fdinfo.pb-c.h"
 
@@ -112,6 +113,7 @@ static LIST_HEAD(exiting_lpis);
 static LIST_HEAD(pending_lpis);
 static int epollfd;
 static bool restore_finished;
+static bool fi_paused;
 static struct epoll_rfd lazy_sk_rfd;
 /* socket for communication with lazy-pages daemon */
 static int lazy_pages_sk_id = -1;
@@ -1110,6 +1112,19 @@ static int xfer_pages(struct lazy_pages_info *lpi)
 	iov = pick_next_range(lpi);
 	if (!iov)
 		return 0;
+
+	/* For tests. The sleep lets criu restore finish its last step */
+	if (fault_injected(FI_LAZY_PAGES_FAIL) && restore_finished && lpi->copied_pages) {
+		sleep(1);
+		lp_err(lpi, "Injected failure after %lu pages\n", lpi->copied_pages);
+		return -1;
+	}
+
+	if (fault_injected(FI_LAZY_PAGES_PAUSE) && restore_finished && lpi->copied_pages && !fi_paused) {
+		fi_paused = true;
+		lp_info(lpi, "Injected pause after %lu pages\n", lpi->copied_pages);
+		sleep(5);
+	}
 
 	len = min(iov->end - iov->start, lpi->xfer_len);
 
