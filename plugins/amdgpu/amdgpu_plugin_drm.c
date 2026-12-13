@@ -438,11 +438,10 @@ int amdgpu_plugin_drm_dump_file(int fd, int id, struct stat *drm)
 				   buffer, entry->size, h_dev, 0x1000,
 				   SDMA_OP_VRAM_READ, false);
 		close(bo_contents_fd);
-		if (ret)
-			goto exit;
-
 		if (dmabuf_fd != KFD_INVALID_FD)
 			close(dmabuf_fd);
+		if (ret)
+			goto exit;
 	}
 
 	for (int i = 0; i < handles.num_entries; i++) {
