@@ -1428,11 +1428,6 @@ static int save_bos(int id, int fd, struct kfd_ioctl_criu_args *args, struct kfd
 		}
 	}
 exit:
-	for (int i = 0; i < e->num_of_bos; i++) {
-		if (bo_buckets[i].dmabuf_fd != KFD_INVALID_FD)
-			close(bo_buckets[i].dmabuf_fd);
-	}
-
 	xfree(thread_datas);
 	pr_info("Dumped bos %s (ret:%d)\n", ret ? "failed" : "ok", ret);
 	return ret;
@@ -1501,6 +1496,7 @@ static int amdgpu_plugin_dump_drm_file(int fd, int id, struct stat *st)
 int amdgpu_plugin_dump_file(int fd, int id)
 {
 	struct kfd_ioctl_criu_args args = { 0 };
+	bool bos_checkpointed = false;
 	char img_path[PATH_MAX];
 	struct stat st, st_kfd;
 	unsigned char *buf;
@@ -1607,6 +1603,8 @@ int amdgpu_plugin_dump_file(int fd, int id)
 		pr_perror("Failed to call dumper (process) ioctl");
 		goto exit;
 	}
+	/* The ioctl has exported a DMA-buf fd for each VRAM and GTT buffer object */
+	bos_checkpointed = true;
 
 	ret = save_devices(fd, &args, (struct kfd_criu_device_bucket *)args.devices, e);
 	if (ret)
@@ -1646,6 +1644,15 @@ int amdgpu_plugin_dump_file(int fd, int id)
 	xfree(buf);
 
 exit:
+	if (bos_checkpointed) {
+		struct kfd_criu_bo_bucket *bo_buckets = (struct kfd_criu_bo_bucket *)args.bos;
+
+		for (int i = 0; i < args.num_bos; i++) {
+			if (bo_buckets[i].dmabuf_fd != KFD_INVALID_FD)
+				close(bo_buckets[i].dmabuf_fd);
+		}
+	}
+
 	xfree((void *)args.devices);
 	xfree((void *)args.bos);
 	xfree((void *)args.priv_data);
