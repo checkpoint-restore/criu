@@ -107,6 +107,9 @@ int kmtIoctl(int fd, unsigned long request, void *arg)
 
 static void free_e(CriuKfd *e)
 {
+	if (!e)
+		return;
+
 	for (int i = 0; i < e->n_bo_entries; i++) {
 		if (e->bo_entries[i])
 			xfree(e->bo_entries[i]);
