@@ -2051,34 +2051,38 @@ int amdgpu_plugin_restore_file(int id, bool *retry_needed)
 	fd = open(AMDGPU_KFD_DEVICE, O_RDWR | O_CLOEXEC);
 	if (fd < 0) {
 		pr_perror("failed to open kfd in plugin");
+		close(img_fd);
 		return -1;
 	}
 
 	pr_info("Opened kfd, fd = %d\n", fd);
 
-	if (!kernel_supports_criu(fd))
+	if (!kernel_supports_criu(fd)) {
+		close(img_fd);
+		close(fd);
 		return -ENOTSUP;
+	}
 
 	pr_info("KFD Image file size:%ld\n", img_size);
 	buf = xmalloc(img_size);
 	if (!buf) {
 		close(img_fd);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto exit;
 	}
 
 	ret = img_read(img_fd, buf, img_size);
 	close(img_fd);
 	if (ret) {
 		pr_err("Unable to read from %s\n", img_path);
-		xfree(buf);
-		return ret;
+		goto exit;
 	}
 
 	e = criu_kfd__unpack(NULL, img_size, buf);
 	if (e == NULL) {
 		pr_err("Unable to parse the KFD message %#x\n", id);
-		xfree(buf);
-		return -1;
+		ret = -1;
+		goto exit;
 	}
 
 	/*
@@ -2161,6 +2165,7 @@ exit:
 
 	if (ret) {
 		pr_err("Failed to restore (ret:%d)\n", ret);
+		close(fd);
 		fd = ret;
 	} else {
 		pr_info("Restore successful (fd:%d)\n", fd);
