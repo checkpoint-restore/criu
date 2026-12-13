@@ -1017,6 +1017,8 @@ that is killed with SIGKILL, or by the OOM killer, can't do this.
 Grandchildren whose parent exited are not found, unless the restored
 tree has its own pid namespace.
 
+The daemon does the same when it gets SIGTERM, SIGINT or SIGHUP.
+
 To fetch pages from a remote page server, use *--page-server* with
 *--address* and *--port*. See the *page-server* command for connection
 and TLS options.

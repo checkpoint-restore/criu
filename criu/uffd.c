@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <string.h>
+#include <signal.h>
 #include <time.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
@@ -13,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <sys/un.h>
 #include <sys/socket.h>
+#include <sys/signalfd.h>
 #include <sys/wait.h>
 
 #include "linux/userfaultfd.h"
@@ -116,6 +118,9 @@ static int lazy_pages_sk_id = -1;
 /* To kill the restored tasks if we fail */
 static int *task_pidfds;
 static int nr_task_pidfds;
+
+/* signalfd for SIGTERM, SIGINT and SIGHUP */
+static struct epoll_rfd stop_sig_rfd = { .fd = -1 };
 
 static int handle_uffd_event(struct epoll_rfd *lpfd);
 
@@ -815,6 +820,8 @@ static int recv_uffd(int client, int *uffd, int *pidfd)
 	return 0;
 }
 
+static int wait_readable(int fd);
+
 static int ud_open(int client, struct lazy_pages_info **_lpi)
 {
 	struct lazy_pages_info *lpi;
@@ -827,6 +834,8 @@ static int ud_open(int client, struct lazy_pages_info **_lpi)
 
 	/* The "transfer protocol" is first the pid as int and then
 	 * the FD for UFFD */
+	if (wait_readable(client))
+		goto out;
 	ret = recv(client, &lpi->pid, sizeof(lpi->pid), 0);
 	if (ret != sizeof(lpi->pid)) {
 		if (ret < 0)
@@ -842,7 +851,7 @@ static int ud_open(int client, struct lazy_pages_info **_lpi)
 		return 0;
 	}
 
-	if (recv_uffd(client, &lpi->lpfd.fd, &pidfd)) {
+	if (wait_readable(client) || recv_uffd(client, &lpi->lpfd.fd, &pidfd)) {
 		lpi->lpfd.fd = -1;
 		goto out;
 	}
@@ -1645,12 +1654,94 @@ static void close_task_pidfds(void)
 	task_pidfds = NULL;
 }
 
+/*
+ * Left alone, these signals would end the daemon at once and leave the
+ * tasks on zeroed pages. We catch them and fail the normal way instead.
+ */
+static int stop_signal_event(struct epoll_rfd *rfd)
+{
+	struct signalfd_siginfo si;
+
+	if (read(rfd->fd, &si, sizeof(si)) != sizeof(si)) {
+		pr_perror("Can't read the stop signal");
+		return -1;
+	}
+
+	pr_err("Got signal %u, stopping\n", si.ssi_signo);
+	return -1;
+}
+
+static int prepare_stop_signals(void)
+{
+	sigset_t mask;
+
+	sigemptyset(&mask);
+	sigaddset(&mask, SIGTERM);
+	sigaddset(&mask, SIGINT);
+	sigaddset(&mask, SIGHUP);
+
+	if (sigprocmask(SIG_BLOCK, &mask, NULL)) {
+		pr_perror("Can't block the stop signals");
+		return -1;
+	}
+
+	stop_sig_rfd.fd = signalfd(-1, &mask, SFD_CLOEXEC);
+	if (stop_sig_rfd.fd < 0) {
+		pr_perror("Can't create a signalfd");
+		return -1;
+	}
+	stop_sig_rfd.read_event = stop_signal_event;
+
+	return 0;
+}
+
+/* The tasks are dead: a signal can stop us at once again */
+static void release_stop_signals(void)
+{
+	sigset_t mask;
+
+	sigemptyset(&mask);
+	sigaddset(&mask, SIGTERM);
+	sigaddset(&mask, SIGINT);
+	sigaddset(&mask, SIGHUP);
+
+	close_safe(&stop_sig_rfd.fd);
+	if (sigprocmask(SIG_UNBLOCK, &mask, NULL))
+		pr_perror("Can't unblock the stop signals");
+}
+
+/* The signals are blocked, so watch the signalfd too */
+static int wait_readable(int fd)
+{
+	struct pollfd pfd[2] = {
+		{ .fd = fd, .events = POLLIN },
+		{ .fd = stop_sig_rfd.fd, .events = POLLIN },
+	};
+
+	if (poll(pfd, 2, -1) < 0) {
+		pr_perror("Can't wait for the restore");
+		return -1;
+	}
+
+	if (pfd[1].revents) {
+		stop_signal_event(&stop_sig_rfd);
+		return -1;
+	}
+
+	return 0;
+}
+
 static int prepare_uffds(int listen, int epollfd)
 {
 	int i;
 	int client;
 	socklen_t len;
 	struct sockaddr_un saddr;
+
+	if (wait_readable(listen)) {
+		close(listen);
+		return -1;
+	}
 
 	/* accept new client request */
 	len = sizeof(struct sockaddr_un);
@@ -1702,15 +1793,32 @@ int cr_lazy_pages(bool daemon)
 	if (prepare_dummy_pstree())
 		return -1;
 
+	/*
+	 * we poll nr_tasks userfault fds, UNIX socket between lazy-pages
+	 * daemon and the cr-restore, the stop signals' signalfd and,
+	 * optionally TCP socket for remote pages
+	 */
+	nr_fds = task_entries->nr_tasks + (opts.use_page_server ? 3 : 2);
+	epollfd = epoll_prepare(nr_fds, &events);
+	if (epollfd < 0)
+		return -1;
+
+	/*
+	 * Connect before restore can find our socket and send us uffds:
+	 * connecting can block, and without uffds a signal is harmless.
+	 */
+	if (opts.use_page_server && connect_to_page_server_to_recv(epollfd))
+		goto err;
+
 	lazy_sk = prepare_lazy_socket();
 	if (lazy_sk < 0)
-		return -1;
+		goto err_disconnect;
 
 	if (daemon) {
 		ret = cr_daemon(1, 0, -1);
 		if (ret == -1) {
 			pr_err("Can't run in the background\n");
-			return -1;
+			goto err_disconnect;
 		}
 		if (ret > 0) { /* parent task, daemon started */
 			if (opts.pidfile) {
@@ -1726,22 +1834,13 @@ int cr_lazy_pages(bool daemon)
 		}
 	}
 
-	if (status_ready())
-		return -1;
+	if (prepare_stop_signals() || epoll_add_rfd(epollfd, &stop_sig_rfd))
+		goto err_disconnect;
 
-	/*
-	 * we poll nr_tasks userfault fds, UNIX socket between lazy-pages
-	 * daemon and the cr-restore, and, optionally TCP socket for
-	 * remote pages
-	 */
-	nr_fds = task_entries->nr_tasks + (opts.use_page_server ? 2 : 1);
-	epollfd = epoll_prepare(nr_fds, &events);
-	if (epollfd < 0)
-		return -1;
+	if (status_ready())
+		goto err_disconnect;
 
 	ret = prepare_uffds(lazy_sk, epollfd);
-	if (!ret && opts.use_page_server)
-		ret = connect_to_page_server_to_recv(epollfd);
 	if (ret)
 		goto out;
 
@@ -1758,8 +1857,11 @@ int cr_lazy_pages(bool daemon)
 	ret = handle_requests(epollfd, &events, nr_fds);
 out:
 	/* Kill first: disconnecting can block */
-	if (ret)
+	if (ret) {
 		kill_restored_tasks();
+		/* Not after a success: a signal must not cut the goodbye */
+		release_stop_signals();
+	}
 	close_task_pidfds();
 
 	/*
@@ -1776,4 +1878,10 @@ out:
 
 	xfree(events);
 	return ret;
+
+err_disconnect:
+	abort_page_server_connection();
+err:
+	xfree(events);
+	return -1;
 }
