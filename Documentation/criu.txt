@@ -1007,6 +1007,16 @@ page for the first time, the *lazy-pages* daemon injects its contents
 into the process address space. The memory pages that are not yet
 requested by the restored processes are injected in the background.
 
+If the daemon fails before every page is delivered, for example
+because the page server went away, it kills the restored processes,
+together with the children they forked after the restore, before it
+exits. Otherwise the kernel would fill the pages that were not
+delivered with zeroes and the processes would keep running on that
+memory. This needs a kernel with *pidfd_open*(2) (Linux 5.3). A daemon
+that is killed with SIGKILL, or by the OOM killer, can't do this.
+Grandchildren whose parent exited are not found, unless the restored
+tree has its own pid namespace.
+
 To fetch pages from a remote page server, use *--page-server* with
 *--address* and *--port*. See the *page-server* command for connection
 and TLS options.

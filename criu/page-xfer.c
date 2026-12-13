@@ -2410,6 +2410,20 @@ out:
 	return ret ?: status;
 }
 
+/* Close without saying we are done, so the page server sees a failure */
+void abort_page_server_connection(void)
+{
+	if (page_server_sk == -1)
+		return;
+
+	pr_info("Aborting the connection to the page server\n");
+	tls_terminate_session(true);
+	/* A --ps-socket can have other users. ENOTCONN: already broken */
+	if (shutdown(page_server_sk, SHUT_RDWR) && errno != ENOTCONN)
+		pr_perror("Can't shut down the page server connection");
+	close_safe(&page_server_sk);
+}
+
 struct ps_async_read {
 	unsigned long rb; /* read bytes */
 	unsigned long goal;
