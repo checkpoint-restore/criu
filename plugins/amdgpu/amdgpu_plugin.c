@@ -1556,6 +1556,17 @@ int amdgpu_plugin_dump_file(int fd, int id)
 		goto exit;
 	}
 
+	/*
+	 * The process info ioctl has paused the queues of the process. Record
+	 * the process now, so that its queues are unpaused even if the dump
+	 * fails before it completes.
+	 */
+	ret = record_dumped_fd(fd, false);
+	if (ret) {
+		unpause_process(fd);
+		goto exit;
+	}
+
 	pr_info("devices:%" PRIu32 " bos:%" PRIu32 " objects:%" PRIu32 " priv_data:%" PRIu64 "\n",
 		args.num_devices, args.num_bos, args.num_objects, args.priv_data_size);
 
@@ -1630,10 +1641,6 @@ int amdgpu_plugin_dump_file(int fd, int id)
 	ret = write_img_file(img_path, buf, len);
 
 	xfree(buf);
-
-	ret = record_dumped_fd(fd, false);
-	if (ret)
-		goto exit;
 
 exit:
 	xfree((void *)args.devices);
