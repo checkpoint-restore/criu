@@ -836,7 +836,7 @@ void *dump_bo_contents(void *_thread_data)
 	ret = amdgpu_device_initialize(thread_data->drm_fd, &major, &minor, &h_dev);
 	if (ret) {
 		pr_err("failed to initialize device - %s\n", strerror(-ret));
-		goto exit;
+		goto out;
 	}
 
 	ret = amdgpu_query_gpu_info(h_dev, &gpu_info);
@@ -896,15 +896,14 @@ void *dump_bo_contents(void *_thread_data)
 	}
 
 exit:
-	pr_info("Thread[0x%x] done num_bos:%d ret:%d\n", thread_data->gpu_id, num_bos, ret);
-
 	if (bo_contents_fd >= 0)
 		close(bo_contents_fd);
 
 	xfree(buffer);
 
 	amdgpu_device_deinitialize(h_dev);
-
+out:
+	pr_info("Thread[0x%x] done num_bos:%d ret:%d\n", thread_data->gpu_id, num_bos, ret);
 	thread_data->ret = ret;
 	return NULL;
 };
@@ -929,7 +928,7 @@ void *restore_bo_contents(void *_thread_data)
 	ret = amdgpu_device_initialize(thread_data->drm_fd, &major, &minor, &h_dev);
 	if (ret) {
 		pr_err("failed to initialize device - %s\n", strerror(-ret));
-		goto exit;
+		goto out;
 	}
 
 	ret = amdgpu_query_gpu_info(h_dev, &gpu_info);
@@ -995,14 +994,14 @@ void *restore_bo_contents(void *_thread_data)
 	}
 
 exit:
-	pr_info("Thread[0x%x] done num_bos:%d ret:%d\n", thread_data->gpu_id, num_bos, ret);
-
 	if (bo_contents_fd >= 0)
 		close(bo_contents_fd);
 
 	xfree(buffer);
 
 	amdgpu_device_deinitialize(h_dev);
+out:
+	pr_info("Thread[0x%x] done num_bos:%d ret:%d\n", thread_data->gpu_id, num_bos, ret);
 	thread_data->ret = ret;
 	return NULL;
 };
@@ -1372,6 +1371,10 @@ static int save_bos(int id, int fd, struct kfd_ioctl_criu_args *args, struct kfd
 		boinfo->alloc_flags = bo_bucket->alloc_flags;
 
 		ret = amdgpu_device_initialize(node_get_drm_render_device(sys_get_node_by_gpu_id(&src_topology, bo_bucket->gpu_id)), &major, &minor, &h_dev);
+		if (ret) {
+			pr_err("Failed to initialize amdgpu device - %s\n", strerror(-ret));
+			goto exit;
+		}
 
 		boinfo->handle = get_gem_handle(h_dev, bo_bucket->dmabuf_fd);
 
