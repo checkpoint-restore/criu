@@ -1713,6 +1713,7 @@ static int restore_devices(struct kfd_ioctl_criu_args *args, CriuKfd *e)
 		if (drm_fd < 0) {
 			pr_err("Can't open drm render fd for minor %d - %s\n",
 			       tp_node->drm_render_minor, strerror(-drm_fd));
+			ret = drm_fd;
 			goto exit;
 		} else {
 			pr_info("passing drm render fd = %d to driver\n", drm_fd);
@@ -1889,7 +1890,7 @@ exit_parallel:
 
 			thread_datas[thread_i].drm_fd = node_get_drm_render_device(dev);
 			if (thread_datas[thread_i].drm_fd < 0) {
-				ret = -thread_datas[thread_i].drm_fd;
+				ret = thread_datas[thread_i].drm_fd;
 				break;
 			}
 
