@@ -468,6 +468,7 @@ ruff:
 		scripts/criu-ns \
 		scripts/magic-gen.py \
 		test/others/criu-ns/run.py \
+		test/others/tty-info/run.py \
 		crit/*.py \
 		crit/crit/*.py \
 		test/others/crit/*.py \

@@ -779,8 +779,13 @@ static bool tty_is_hung(struct tty_info *info)
 static bool tty_has_active_pair(struct tty_info *info)
 {
 	int d = tty_is_master(info) ? -1 : +1;
+	u32 id = info->tfe->tty_info_id + d;
 
-	return test_bit(info->tfe->tty_info_id + d, tty_active_pairs);
+	/* verify_info() keeps the pair id in range; don't trust it blindly */
+	if (id >= (MAX_TTYS << 1))
+		return false;
+
+	return test_bit(id, tty_active_pairs);
 }
 
 static void tty_show_pty_info(char *prefix, struct tty_info *info)
@@ -1621,8 +1626,19 @@ static int verify_info(TtyInfoEntry *tie, struct tty_driver *driver)
 	if (verify_termios(tie->id, tie->termios_locked) || verify_termios(tie->id, tie->termios))
 		return -1;
 
-	if (tie->termios && tie->id > (MAX_TTYS << 1))
+	/*
+	 * tty_gen_id() makes pty master ids odd and all other ids even.
+	 * An external tty keeps the id of the tty it replaces.
+	 */
+	if (driver->type != TTY_TYPE__EXT_TTY && (tie->id & 1) != (driver->subtype == TTY_SUBTYPE_MASTER)) {
+		pr_err("Corrupted tty id %#x: wrong parity for the driver\n", tie->id);
 		return -1;
+	}
+
+	if (tie->termios && tie->id >= (MAX_TTYS << 1)) {
+		pr_err("Corrupted tty id %#x: out of range\n", tie->id);
+		return -1;
+	}
 
 	return 0;
 }
