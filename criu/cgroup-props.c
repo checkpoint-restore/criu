@@ -317,11 +317,6 @@ static int cgp_parse_stream(char *stream, size_t len)
 		}
 
 		while ((p = get_quoted(&stream, &len, true))) {
-			if (!p) {
-				pr_err("Expected property name for controller %s\n", cgp_entry->cgp.name);
-				goto err_parse;
-			}
-
 			if (xrealloc_safe(&cgp_entry->cgp.props, (cgp_entry->cgp.nr_props + 1) * sizeof(char *))) {
 				pr_err("Can't allocate property for controller %s\n", cgp_entry->cgp.name);
 				xfree(p);
@@ -339,6 +334,16 @@ static int cgp_parse_stream(char *stream, size_t len)
 				pr_err("Expected ']' in controller's %s stream\n", cgp_entry->cgp.name);
 				goto err_parse;
 			}
+		}
+
+		/*
+		 * The loop leaves p set only when it reaches ']'. If the list
+		 * already has a property, a NULL p means that no property name
+		 * follows the last ','.
+		 */
+		if (!p && cgp_entry->cgp.nr_props) {
+			pr_err("Expected property name for controller %s\n", cgp_entry->cgp.name);
+			goto err_parse;
 		}
 
 		if (cgp_entry->cgp.nr_props == 0 && !eat_symbol(&stream, &len, ']', true)) {
