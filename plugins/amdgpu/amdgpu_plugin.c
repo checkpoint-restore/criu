@@ -1070,37 +1070,72 @@ int restore_hsakmt_shared_mem(const uint64_t shared_mem_size, const uint32_t sha
 	return 0;
 }
 
-int amdgpu_unpause_processes(int pid)
+static int unpause_process(int fd)
 {
-	int ret = 0;
 	struct kfd_ioctl_criu_args args = { 0 };
-	struct list_head *l = get_dumped_fds();
-	struct dumped_fd *st;
 
-	list_for_each_entry(st, l, l) {
-		if (st->is_drm) {
-			close(st->fd);
-		} else {
-			args.op = KFD_CRIU_OP_UNPAUSE;
-
-			ret = kmtIoctl(st->fd, AMDKFD_IOC_CRIU_OP, &args);
-			if (ret) {
-				pr_perror("Failed to unpause process");
-				goto exit;
-			}
-		}
+	args.op = KFD_CRIU_OP_UNPAUSE;
+	if (kmtIoctl(fd, AMDKFD_IOC_CRIU_OP, &args)) {
+		pr_perror("Failed to unpause process");
+		return -1;
 	}
 
-	if (post_dump_dmabuf_check() < 0)
+	return 0;
+}
+
+/*
+ * Unpause every recorded KFD process, even if one of them fails, so that
+ * no process is resumed with its queues still evicted.
+ */
+static int unpause_dumped_processes(void)
+{
+	struct dumped_fd *st;
+	int ret = 0;
+
+	list_for_each_entry(st, get_dumped_fds(), l) {
+		if (st->is_drm)
+			continue;
+
+		if (unpause_process(st->fd))
+			ret = -1;
+	}
+
+	return ret;
+}
+
+int amdgpu_unpause_processes(int pid)
+{
+	int ret;
+
+	ret = unpause_dumped_processes();
+	if (!ret && post_dump_dmabuf_check() < 0)
 		ret = -1;
 
-exit:
 	pr_info("Process unpaused %s (ret:%d)\n", ret ? "Failed" : "Ok", ret);
 	clear_dumped_fds();
 
 	return ret;
 }
 CR_PLUGIN_REGISTER_HOOK(CR_PLUGIN_HOOK__DUMP_DEVICES_LATE, amdgpu_unpause_processes)
+
+/*
+ * DUMP_DEVICES_LATE runs only when all tasks have been dumped. If the dump
+ * fails earlier, the processes paused by KFD_CRIU_OP_PROCESS_INFO are still
+ * recorded here, and CRIU is about to resume them.
+ */
+static int amdgpu_plugin_dump_finish(int dump_ret)
+{
+	int ret;
+
+	if (list_empty(get_dumped_fds()))
+		return -ENOTSUP;
+
+	ret = unpause_dumped_processes();
+	clear_dumped_fds();
+
+	return ret;
+}
+CR_PLUGIN_REGISTER_HOOK(CR_PLUGIN_HOOK__DUMP_FINISH, amdgpu_plugin_dump_finish)
 
 int store_dmabuf_fd(int handle, int fd)
 {
