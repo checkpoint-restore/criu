@@ -1993,8 +1993,15 @@ static int page_server_serve(int sk)
 			break;
 	}
 
-	if (receiving_pages && !ret && !flushed) {
-		pr_err("The data were not flushed\n");
+	/*
+	 * A lazy-pages daemon that leaves without saying it is done has
+	 * failed: don't let dump kill the source tasks.
+	 */
+	if (!ret && !flushed) {
+		if (receiving_pages)
+			pr_err("The data were not flushed\n");
+		else
+			pr_err("The lazy-pages daemon went away before the end\n");
 		ret = -1;
 	}
 
