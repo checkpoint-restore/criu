@@ -91,6 +91,7 @@ UNIT-BUILTINS		+= $(obj)/util.o
 UNIT-BUILTINS		+= $(obj)/extmem.o
 UNIT-BUILTINS		+= images/extmem.o
 UNIT-BUILTINS		+= $(obj)/pagemap.o
+UNIT-BUILTINS		+= $(obj)/cr-dedup.o
 UNIT-BUILTINS		+= images/pagemap.o
 UNIT-BUILTINS		+= $(obj)/bfd.o
 UNIT-BUILTINS		+= $(obj)/config.o

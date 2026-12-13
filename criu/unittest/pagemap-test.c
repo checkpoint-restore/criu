@@ -13,7 +13,9 @@
 #include "images/pagemap.pb-c.h"
 #include "page.h"
 #include "pagemap.h"
+#include "servicefd.h"
 
+extern int cr_dedup(void);
 
 struct test_pe_spec {
 	uint64_t vaddr;
@@ -224,6 +226,81 @@ static void test_dedup_pe_lazy_iovec(void)
 	assert(rmdir(dir) == 0);
 }
 
+static void test_cr_dedup_pe_lazy_child(void)
+{
+	char tmpl[PATH_MAX];
+	char *root;
+	char parent_dir[PATH_MAX];
+	char child_dir[PATH_MAX];
+	char link_path[PATH_MAX];
+	char orig_cwd[PATH_MAX];
+	char path[PATH_MAX];
+	const struct test_pe_spec parent_specs[] = {
+		{ .vaddr = 0x10000, .nr_pages = 1, .flags = PE_PRESENT, .fill = 0xdd },
+		{ .vaddr = 0x20000, .nr_pages = 1, .flags = PE_PRESENT, .fill = 0xee },
+	};
+	const struct test_pe_spec child_specs[] = {
+		{ .vaddr = 0x10000, .nr_pages = 1, .flags = PE_LAZY, .fill = 0 },
+		{ .vaddr = 0x20000, .nr_pages = 1, .flags = PE_PRESENT, .fill = 0x11 },
+	};
+	int child_dfd;
+
+	assert(getcwd(orig_cwd, sizeof(orig_cwd)));
+	root = make_test_dir(tmpl, sizeof(tmpl), "cr-dedup");
+	assert(root);
+	if (!punch_hole_supported(root)) {
+		printf("SKIP: %s: FALLOC_FL_PUNCH_HOLE not supported in %s\n", __func__, root);
+		assert(rmdir(root) == 0);
+		return;
+	}
+
+	assert(snprintf(parent_dir, sizeof(parent_dir), "%s/parent_img", root) <
+	       (int)sizeof(parent_dir));
+	assert(snprintf(child_dir, sizeof(child_dir), "%s/child_img", root) <
+	       (int)sizeof(child_dir));
+	assert(snprintf(link_path, sizeof(link_path), "%s/parent", child_dir) <
+	       (int)sizeof(link_path));
+
+	assert(mkdir(parent_dir, 0700) == 0);
+	assert(mkdir(child_dir, 0700) == 0);
+	create_snapshot_files(parent_dir, 1, 1, parent_specs,
+			      sizeof(parent_specs) / sizeof(parent_specs[0]));
+	create_snapshot_files(child_dir, 1, 2, child_specs,
+			      sizeof(child_specs) / sizeof(child_specs[0]));
+	assert(symlink(parent_dir, link_path) == 0);
+
+	child_dfd = open(child_dir, O_RDONLY | O_DIRECTORY);
+	assert(child_dfd >= 0);
+	assert(install_service_fd(IMG_FD_OFF, child_dfd) == child_dfd);
+	assert(chdir(child_dir) == 0);
+
+	assert(cr_dedup() == 0);
+
+	assert(chdir(orig_cwd) == 0);
+	close_service_fd(IMG_FD_OFF);
+
+	assert(snprintf(path, sizeof(path), "%s/pages-1.img", parent_dir) <
+	       (int)sizeof(path));
+	assert_page_fill(path, 0, 0xdd);
+	assert_page_fill(path, 1, 0x00);
+
+	unlink_if_present(path);
+	assert(snprintf(path, sizeof(path), "%s/pagemap-1.img", parent_dir) <
+	       (int)sizeof(path));
+	unlink_if_present(path);
+	assert(rmdir(parent_dir) == 0);
+
+	unlink_if_present(link_path);
+	assert(snprintf(path, sizeof(path), "%s/pages-2.img", child_dir) <
+	       (int)sizeof(path));
+	unlink_if_present(path);
+	assert(snprintf(path, sizeof(path), "%s/pagemap-1.img", child_dir) <
+	       (int)sizeof(path));
+	unlink_if_present(path);
+	assert(rmdir(child_dir) == 0);
+	assert(rmdir(root) == 0);
+}
+
 void test_pagemap_dedup_pe_lazy(void)
 {
 	bool saved_auto_dedup = opts.auto_dedup;
@@ -237,6 +314,7 @@ void test_pagemap_dedup_pe_lazy(void)
 	opts.image_io_mode = IMAGE_IO_WRITEBACK;
 
 	test_dedup_pe_lazy_iovec();
+	test_cr_dedup_pe_lazy_child();
 
 	opts.auto_dedup = saved_auto_dedup;
 	opts.stream = saved_stream;
