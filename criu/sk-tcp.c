@@ -321,6 +321,11 @@ static int restore_tcp_conn_state(int sk, struct libsoccr_sk *socr, struct inet_
 		goto err_c;
 	}
 
+	if (tse->unsq_len > tse->outq_len) {
+		pr_err("Corrupted TCP stream image: unsq_len %u > outq_len %u\n", tse->unsq_len, tse->outq_len);
+		goto err_c;
+	}
+
 	data.state = ii->ie->state;
 	data.inq_len = tse->inq_len;
 	data.inq_seq = tse->inq_seq;

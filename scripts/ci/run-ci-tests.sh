@@ -327,6 +327,7 @@ run_non_shardable_tests() {
 	fi
 
 	make -C test/others/make/ run CC="$CC"
+	make -C test/others/tcp-unsq/ run
 	if [ -n "$CIRCLECI" ]; then
 		# GitHub Actions (and Cirrus CI) does not provide a real TTY
 		# and CRIU will fail with:
