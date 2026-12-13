@@ -457,20 +457,24 @@ int amdgpu_plugin_drm_dump_file(int fd, int id, struct stat *drm)
 	if (!tp_node) {
 		pr_err("Failed to find a device with minor number = %d\n",
 		       rd->drm_render_minor);
-		return -ENODEV;
+		ret = -ENODEV;
+		goto exit;
 	}
 
 	/* Get the GPU_ID of the DRM device */
 	rd->gpu_id = maps_get_dest_gpu(&checkpoint_maps, tp_node->gpu_id);
 	if (!rd->gpu_id) {
 		pr_err("Failed to find valid gpu_id for the device = %d\n", tp_node->gpu_id);
-		return -ENODEV;
+		ret = -ENODEV;
+		goto exit;
 	}
 
 	len = criu_render_node__get_packed_size(rd);
 	buf = xmalloc(len);
-	if (!buf)
-		return -ENOMEM;
+	if (!buf) {
+		ret = -ENOMEM;
+		goto exit;
+	}
 
 	criu_render_node__pack(rd, buf);
 
