@@ -955,6 +955,19 @@ Launches *criu* in page server mode.
     Useful for intercepting page-server traffic e.g. to add encryption
     or authentication.
 
+*--page-server-timeout* 'seconds'::
+    Fail when the page server connection gets no answer from the
+    other side for 'seconds' seconds, for example when a firewall or a
+    dead host silently drops the packets. Without this option (or
+    with 0) such a *dump* waits many minutes, keeping the tasks
+    frozen, and the *page-server* waits forever. Use it on both
+    sides. It is not applied to sockets given with *--ps-socket*.
+    For lazy migration, use it with both *dump --lazy-pages* and the
+    *lazy-pages* daemon, and give the daemon a value no larger than
+    the one of *dump*: when the connection fails, the daemon kills
+    the restored tasks and *dump* resumes the source ones, and the
+    restored tasks should be gone first.
+
 *--lazy-pages*::
     Serve local memory dump to a remote *lazy-pages* daemon. In this
     mode the *page-server* reads local memory dump and allows the

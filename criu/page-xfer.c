@@ -236,6 +236,33 @@ static void tcp_nodelay(int sk, bool on)
 		pr_pwarn("Unable to set TCP_NODELAY=%d", val);
 }
 
+/*
+ * A peer that silently drops packets blocks us for minutes on send and
+ * forever on receive, with the tasks frozen. TCP_USER_TIMEOUT covers
+ * sent data, keepalive covers an idle connection.
+ */
+static int set_page_server_timeout(int sk)
+{
+	int user_timeout = opts.ps_timeout * 1000;
+	int idle = min(opts.ps_timeout, 32767U); /* MAX_TCP_KEEPIDLE */
+	int intvl = 1, on = 1;
+
+	if (!opts.ps_timeout)
+		return 0;
+
+	pr_info("Setting page server connection timeout to %u seconds\n", opts.ps_timeout);
+
+	if (setsockopt(sk, SOL_TCP, TCP_USER_TIMEOUT, &user_timeout, sizeof(user_timeout)) ||
+	    setsockopt(sk, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on)) ||
+	    setsockopt(sk, SOL_TCP, TCP_KEEPIDLE, &idle, sizeof(idle)) ||
+	    setsockopt(sk, SOL_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl))) {
+		pr_perror("Unable to set the page server connection timeout");
+		return -1;
+	}
+
+	return 0;
+}
+
 /* The socket is corked, so a command the peer answers has to be pushed out. */
 static inline int send_psi_flags_and_push(int sk, struct page_server_iov *pi, int flags)
 {
@@ -2325,6 +2352,12 @@ no_server:
 	if (ret != 0)
 		return ret > 0 ? 0 : -1;
 
+	/* Not for --ps-socket */
+	if (sk >= 0 && set_page_server_timeout(ask)) {
+		close_safe(&ask);
+		return -1;
+	}
+
 	if (tls_x509_init(ask, true)) {
 		close_safe(&ask);
 		return -1;
@@ -2351,6 +2384,12 @@ static int connect_to_page_server(void)
 		page_server_sk = setup_tcp_client(opts.addr);
 		if (page_server_sk == -1)
 			return -1;
+
+		/* Before TLS: the handshake can hang too */
+		if (set_page_server_timeout(page_server_sk)) {
+			close_safe(&page_server_sk);
+			return -1;
+		}
 	}
 
 	if (tls_x509_init(page_server_sk, false)) {
