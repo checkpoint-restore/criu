@@ -1343,7 +1343,7 @@ exit:
 static int save_bos(int id, int fd, struct kfd_ioctl_criu_args *args, struct kfd_criu_bo_bucket *bo_buckets, CriuKfd *e)
 {
 	struct thread_data *thread_datas;
-	int ret = 0, i;
+	int ret = 0, i, created_threads = 0;
 	amdgpu_device_handle h_dev;
 	uint32_t major, minor;
 
@@ -1395,7 +1395,7 @@ static int save_bos(int id, int fd, struct kfd_ioctl_criu_args *args, struct kfd
 		dev = sys_get_node_by_index(&src_topology, i);
 		if (!dev) {
 			ret = -ENODEV;
-			goto exit;
+			break;
 		}
 
 		thread_datas[i].id = id;
@@ -1407,25 +1407,29 @@ static int save_bos(int id, int fd, struct kfd_ioctl_criu_args *args, struct kfd
 		thread_datas[i].drm_fd = node_get_drm_render_device(dev);
 		if (thread_datas[i].drm_fd < 0) {
 			ret = thread_datas[i].drm_fd;
-			goto exit;
+			break;
 		}
 
 		ret_thread = pthread_create(&thread_datas[i].thread, NULL, dump_bo_contents, (void *)&thread_datas[i]);
 		if (ret_thread) {
 			pr_err("Failed to create thread[%i]\n", i);
 			ret = -ret_thread;
-			goto exit;
+			break;
 		}
+		created_threads++;
 	}
 
-	for (int i = 0; i < e->num_of_gpus; i++) {
+	/*
+	 * The workers use thread_datas, which is freed below, and the DMA-buf
+	 * fds, which the caller closes, so wait for all of them even if one of
+	 * them fails.
+	 */
+	for (int i = 0; i < created_threads; i++) {
 		pthread_join(thread_datas[i].thread, NULL);
 		pr_info("Thread[0x%x] finished ret:%d\n", thread_datas[i].gpu_id, thread_datas[i].ret);
 
-		if (thread_datas[i].ret) {
+		if (thread_datas[i].ret && !ret)
 			ret = thread_datas[i].ret;
-			goto exit;
-		}
 	}
 exit:
 	xfree(thread_datas);
@@ -1873,7 +1877,7 @@ exit_parallel:
 			if (!dev) {
 				pr_err("Failed to find node with gpu_id:0x%04x\n", target_gpu_id);
 				ret = -ENODEV;
-				goto exit;
+				break;
 			}
 
 			thread_datas[thread_i].id = id;
@@ -1886,7 +1890,7 @@ exit_parallel:
 			thread_datas[thread_i].drm_fd = node_get_drm_render_device(dev);
 			if (thread_datas[thread_i].drm_fd < 0) {
 				ret = -thread_datas[thread_i].drm_fd;
-				goto exit;
+				break;
 			}
 
 			ret_thread = pthread_create(&thread_datas[thread_i].thread, NULL, restore_bo_contents,
@@ -1894,19 +1898,21 @@ exit_parallel:
 			if (ret_thread) {
 				pr_err("Failed to create thread[%i] ret:%d\n", thread_i, ret_thread);
 				ret = -ret_thread;
-				goto exit;
+				break;
 			}
 			thread_i++;
 		}
 
-		for (int i = 0; i < e->num_of_gpus; i++) {
+		/*
+		 * The workers use the DMA-buf fds and thread_datas freed below,
+		 * so wait for all of them even if one of them fails.
+		 */
+		for (int i = 0; i < thread_i; i++) {
 			pthread_join(thread_datas[i].thread, NULL);
 			pr_info("Thread[0x%x] finished ret:%d\n", thread_datas[i].gpu_id, thread_datas[i].ret);
 
-			if (thread_datas[i].ret) {
+			if (thread_datas[i].ret && !ret)
 				ret = thread_datas[i].ret;
-				goto exit;
-			}
 		}
 	}
 exit:
