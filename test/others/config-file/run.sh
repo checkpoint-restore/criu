@@ -145,4 +145,30 @@ expect_good_arg -v4
 expect_good_arg --close 99
 expect_good_arg --port 20000
 expect_good_arg --timeout 5
+
+# A property list must not end after a ','. criu parses --cgroup-props
+# before it looks for the task, so a PID above pid_max is enough here.
+cgroup_props_errors() {
+	$CRIU dump -t 2147483647 --cgroup-props "$1" 2>&1 | grep "Error.*cg-prop: "
+}
+
+expect_bad_cgroup_props() {
+	if ! cgroup_props_errors "$1" | grep -q "Expected property name"; then
+		echo "criu did not reject cgroup properties: $1"
+		exit 1
+	fi
+}
+
+expect_good_cgroup_props() {
+	if [ -n "$(cgroup_props_errors "$1")" ]; then
+		echo "criu rejected cgroup properties: $1"
+		exit 1
+	fi
+}
+
+cgp_prefix=$'"cpu":\n - "strategy": "replace"\n - "properties": '
+expect_bad_cgroup_props "${cgp_prefix}[\"cpu.shares\","
+expect_bad_cgroup_props "${cgp_prefix}[\"cpu.shares\", \"cpu.cfs_quota_us"
+expect_good_cgroup_props "${cgp_prefix}[\"cpu.shares\", \"cpu.cfs_quota_us\"]"
+expect_good_cgroup_props "${cgp_prefix}[]"
 exit 0
