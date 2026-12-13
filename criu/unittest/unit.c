@@ -23,6 +23,7 @@
 int parse_statement(int i, char *line, char **configuration);
 void test_extmem(void);
 void test_pagemap_dedup_pe_lazy(void);
+void test_pagemap_async_disable_dedup(void);
 
 cr_plugin_ctl_t cr_plugin_ctl;
 
@@ -704,6 +705,7 @@ int main(int argc, char *argv[], char *envp[])
 	test_plugin_options();
 	test_extmem();
 	test_pagemap_dedup_pe_lazy();
+	test_pagemap_async_disable_dedup();
 	test_vma_pagesize();
 
 	i = parse_statement(0, "", configuration);

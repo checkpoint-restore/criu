@@ -1896,7 +1896,8 @@ static int process_async_reads_ctx(struct page_read *pr,
 			goto err;
 		}
 
-		if (opts.auto_dedup && piov->storage != VMA_IO_PACKED_RAW &&
+		if (opts.auto_dedup && !pr->disable_dedup &&
+		    piov->storage != VMA_IO_PACKED_RAW &&
 		    punch_hole(pr, piov->from, ret, false))
 			goto err;
 
