@@ -104,4 +104,9 @@ struct prctl_mm_map {
 # define PR_TIMER_CREATE_RESTORE_IDS_GET        2
 #endif
 
+#ifndef PR_SET_IO_FLUSHER
+#define PR_SET_IO_FLUSHER 57
+#define PR_GET_IO_FLUSHER 58
+#endif
+
 #endif /* __CR_PRCTL_H__ */
