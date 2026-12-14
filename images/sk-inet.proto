@@ -29,6 +29,9 @@ message ip_opts_entry {
 	optional bool			checksum	= 12;
 	optional bool			recverr		= 13;
 	optional bool			ipv6_recverr	= 14;
+	optional uint32			mtu_discover	= 15;
+	optional uint32			ipv6_mtu_discover = 16;
+	optional bool			dontfrag	= 17;
 }
 
 message inet_sk_entry {
