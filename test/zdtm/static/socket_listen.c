@@ -25,6 +25,7 @@ const char *test_author = "Stanislav Kinsbursky <skinsbursky@openvz.org>";
 #include <errno.h>
 #include <stdlib.h>
 #include <sys/wait.h>
+#include <netinet/in.h>
 #include <netinet/tcp.h>
 
 static int port = 8880;
@@ -42,6 +43,8 @@ int main(int argc, char **argv)
 	int status;
 	pid_t pid;
 	int res;
+	int user_timeout = 120000, val;
+	socklen_t optlen;
 	uint32_t crc;
 	struct sigaction sa = {
 		.sa_handler = sig_hand,
@@ -52,6 +55,11 @@ int main(int argc, char **argv)
 
 	if ((fd_s = tcp_init_server(ZDTM_SRV_FAMILY, &port)) < 0) {
 		pr_err("initializing server failed\n");
+		return 1;
+	}
+
+	if (setsockopt(fd_s, IPPROTO_TCP, TCP_USER_TIMEOUT, &user_timeout, sizeof(user_timeout))) {
+		pr_perror("setsockopt TCP_USER_TIMEOUT");
 		return 1;
 	}
 
@@ -95,6 +103,16 @@ int main(int argc, char **argv)
 	close(fd_s);
 	if (fd < 0) {
 		pr_err("can't accept client connection\n");
+		goto error;
+	}
+
+	optlen = sizeof(val);
+	if (getsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &val, &optlen)) {
+		pr_perror("getsockopt TCP_USER_TIMEOUT");
+		goto error;
+	}
+	if (val != user_timeout) {
+		fail("Accepted socket TCP_USER_TIMEOUT: %d != %d", val, user_timeout);
 		goto error;
 	}
 

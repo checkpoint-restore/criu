@@ -22,6 +22,7 @@ const char *test_author = "Andrey Vagin <avagin@parallels.com";
 #include <stdlib.h>
 #include <signal.h>
 #include <sched.h>
+#include <netinet/in.h>
 #include <netinet/tcp.h>
 
 static int port = 8880;
@@ -65,6 +66,7 @@ int main(int argc, char **argv)
 	uint32_t crc;
 	int pfd[2];
 	int val;
+	int user_timeout = 120000;
 	socklen_t optlen;
 
 #ifdef ZDTM_IPT_CONNTRACK
@@ -192,6 +194,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	if (setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &user_timeout, sizeof(user_timeout))) {
+		pr_perror("setsockopt TCP_USER_TIMEOUT");
+		return 1;
+	}
+
 	test_daemon();
 #ifdef STREAM
 	while (test_go()) {
@@ -232,6 +239,16 @@ int main(int argc, char **argv)
 	}
 	if (val != 1) {
 		fail("SO_REUSEADDR are not set for %d", fd);
+		return 1;
+	}
+
+	optlen = sizeof(val);
+	if (getsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &val, &optlen)) {
+		pr_perror("getsockopt TCP_USER_TIMEOUT");
+		return 1;
+	}
+	if (val != user_timeout) {
+		fail("TCP_USER_TIMEOUT: %d != %d", val, user_timeout);
 		return 1;
 	}
 
