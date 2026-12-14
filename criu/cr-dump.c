@@ -744,6 +744,10 @@ int dump_thread_core(int pid, CoreEntry *core, const struct parasite_dump_thread
 		}
 		tc->has_timerslack_ns = true;
 		tc->timerslack_ns = ti->timerslack_ns;
+		if (ti->tagged_addr_ctrl >= 0) {
+			tc->has_tagged_addr_ctrl = true;
+			tc->tagged_addr_ctrl = ti->tagged_addr_ctrl;
+		}
 		tc->personality = ti->personality;
 		tc->has_personality = true;
 		pr_info("%d has personality 0x%x\n", pid, ti->personality);
