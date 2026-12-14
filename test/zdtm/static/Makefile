@@ -55,6 +55,7 @@ TST_NOFILE	:=				\
 		socket_close_data		\
 		socket_snd_addr			\
 		socket_dgram_data		\
+		socket_dgram_zero		\
 		packet_sock			\
 		packet_sock_mmap		\
 		packet_sock_spkt		\
