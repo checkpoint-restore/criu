@@ -910,8 +910,18 @@ static inline bool check_cow_vmas(struct vma_area *vma, struct vma_area *pvma)
 	 * memcmp'aring the contents.
 	 */
 
-	/* ... coincide by start/stop pair (start is checked by caller) */
-	if (vma->e->end != pvma->e->end)
+	/*
+	 * ... lie inside the parent VMA (start is checked by caller), as
+	 * either VMA may have been split or merged after fork()
+	 */
+	if (vma->e->end > pvma->e->end)
+		return false;
+	/*
+	 * ... coincide by start/end pair if growsdown, since the hidden
+	 * guard page is premapped right before the parent's area
+	 */
+	if ((vma->e->flags & MAP_GROWSDOWN) &&
+	    (vma->e->start != pvma->e->start || vma->e->end != pvma->e->end))
 		return false;
 	/* ... both be private (and thus have space in premmaped area) */
 	if (!vma_area_is_private(vma, kdat.task_size))
@@ -926,7 +936,8 @@ static inline bool check_cow_vmas(struct vma_area *vma, struct vma_area *pvma)
 		return false;
 	/* ... map the same file at the same offset if being filemap */
 	if (!(vma->e->flags & MAP_ANONYMOUS) &&
-	    (vma->e->shmid != pvma->e->shmid || vma->e->pgoff != pvma->e->pgoff))
+	    (vma->e->shmid != pvma->e->shmid ||
+	     vma->e->pgoff != pvma->e->pgoff + (vma->e->start - pvma->e->start)))
 		return false;
 	/* ... both be accountable, since COW VMAs may carry restored pages */
 	if (vma_area_is(vma, VMA_AREA_NOT_ACCOUNTABLE) ||
@@ -940,7 +951,8 @@ static inline bool check_cow_vmas(struct vma_area *vma, struct vma_area *pvma)
 	if (premap_thp_advice(vma) != premap_thp_advice(pvma))
 		return false;
 
-	pr_debug("Found two COW VMAs @0x%" PRIx64 "-0x%" PRIx64 "\n", vma->e->start, pvma->e->end);
+	pr_debug("Found two COW VMAs @0x%" PRIx64 "-0x%" PRIx64 " in 0x%" PRIx64 "-0x%" PRIx64 "\n", vma->e->start,
+		 vma->e->end, pvma->e->start, pvma->e->end);
 	return true;
 }
 
@@ -953,28 +965,25 @@ static void prepare_cow_vmas_for(struct vm_area_list *vmas, struct vm_area_list 
 {
 	struct vma_area *vma, *pvma;
 
-	vma = list_first_entry(&vmas->h, struct vma_area, list);
 	pvma = list_first_entry(&pvmas->h, struct vma_area, list);
 
-	while (1) {
-		if ((vma->e->start == pvma->e->start) && check_cow_vmas(vma, pvma)) {
-			vma->pvma = pvma;
-			if (pvma->pvma == NULL)
-				pvma->pvma = VMA_COW_ROOT;
-		}
+	list_for_each_entry(vma, &vmas->h, list) {
+		if (vma_area_is(vma, VMA_AREA_GUARD))
+			return;
 
-		/* <= here to shift from matching VMAs and ... */
-		while (vma->e->start <= pvma->e->start) {
-			vma = vma_next(vma);
-			if ((&vma->list == &vmas->h) || vma_area_is(vma, VMA_AREA_GUARD))
-				return;
-		}
-
-		/* ... no == here since we must stop on matching pair */
-		while (pvma->e->start < vma->e->start) {
+		/* Skip the parent VMAs that end before this one starts */
+		while (pvma->e->end <= vma->e->start) {
 			pvma = vma_next(pvma);
 			if ((&pvma->list == &pvmas->h) || vma_area_is(pvma, VMA_AREA_GUARD))
 				return;
+		}
+
+		/* Several VMAs may lie inside one parent VMA, keep pvma */
+		if ((pvma->e->start <= vma->e->start) && check_cow_vmas(vma, pvma)) {
+			vma->pvma = pvma;
+			vma->pvma_off = vma->e->start - pvma->e->start;
+			if (pvma->pvma == NULL)
+				pvma->pvma = VMA_COW_ROOT;
 		}
 	}
 }
@@ -1129,7 +1138,7 @@ static int premap_private_vma(struct pstree_item *t, struct vma_area *vma, void 
 		 * pages in it.
 		 */
 
-		paddr = decode_pointer(vma->pvma->premmaped_addr);
+		paddr = decode_pointer(vma->pvma->premmaped_addr + vma->pvma_off);
 		if (vma_has_guard_gap_hidden(vma))
 			paddr -= PAGE_SIZE;
 
@@ -1622,7 +1631,7 @@ static int restore_priv_vma_content(struct pstree_item *t, struct page_read *pr)
 					void *dst = (char *)p + j * PAGE_SIZE;
 
 					set_bit(off + j, vma->page_bitmap);
-					clear_bit(off + j, vma->pvma->page_bitmap);
+					clear_bit(vma->pvma_off / PAGE_SIZE + off + j, vma->pvma->page_bitmap);
 					nr_compared++;
 					if (memcmp(dst, src, PAGE_SIZE) == 0) {
 						nr_shared++; /* the page is cowed */
@@ -1682,7 +1691,7 @@ err_read:
 
 	/* Remove pages, which were not shared with a child */
 	list_for_each_entry(vma, vmas, list) {
-		unsigned long size, i = 0;
+		unsigned long size, poff, i;
 		void *addr = decode_pointer(vma->premmaped_addr);
 
 		if (vma_area_is(vma, VMA_AREA_GUARD))
@@ -1691,7 +1700,10 @@ err_read:
 		if (!vma_inherited(vma))
 			continue;
 
-		size = vma_entry_len(vma->e) / PAGE_SIZE;
+		/* The parent's bitmap covers the whole parent's VMA */
+		poff = vma->pvma_off / PAGE_SIZE;
+		size = poff + vma_entry_len(vma->e) / PAGE_SIZE;
+		i = poff;
 		while (1) {
 			/* Find all pages, which are not shared with this child */
 			i = find_next_bit(vma->pvma->page_bitmap, size, i);
@@ -1699,7 +1711,7 @@ err_read:
 			if (i >= size)
 				break;
 
-			ret = madvise(addr + PAGE_SIZE * i, PAGE_SIZE, MADV_DONTNEED);
+			ret = madvise(addr + PAGE_SIZE * (i - poff), PAGE_SIZE, MADV_DONTNEED);
 			if (ret < 0) {
 				pr_perror("madvise failed");
 				goto out;

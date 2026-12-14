@@ -15,7 +15,7 @@ To keep COW mappings intact, CRIU performs restoration in a way that mimics the 
 ### 1. Identifying COW Candidates
 Before forking the process tree, CRIU analyzes the memory maps of all tasks:
 *   It compares each task's VMAs with those of its parent.
-*   Two VMAs are identified as COW candidates if they have identical start/end addresses, the same protection flags (e.g., `PROT_READ`, `PROT_WRITE`), and belong to the same executable.
+*   Two VMAs are identified as COW candidates if the child's VMA lies inside the parent's VMA (either one may have been split or merged after `fork()`) and they belong to the same executable.
 *   This mapping is stored internally, marking which VMAs are "inherited" from a parent.
 
 ### 2. Pre-mapping and Filling
@@ -36,6 +36,7 @@ A parent may contain pages that were unmapped or modified in the child process. 
 
 *   **Reparenting to Init**: If a process was reparented to the system `init` (PID 1) and that `init` process is not part of the checkpointed process tree, CRIU cannot identify the parent's VMAs, and COW sharing will not be restored for that process.
 *   **VMA Movement**: If a VMA was moved (e.g., via `mremap`) after the original `fork()`, CRIU's current address-based matching algorithm will fail to identify it as a COW candidate.
+*   **VMA Growth**: If a child's VMA grew past the parent's VMA after `fork()`, or covers several of the parent's VMAs, it is not identified as a COW candidate.
 
 ## See Also
 * [Memory Dumping and Restoring](memory-dumping-and-restoring.md)
