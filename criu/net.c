@@ -1106,6 +1106,13 @@ static int restore_nf_ct(int pid, int type)
 		if (ret == 0)
 			break;
 
+		if (nlh->nlmsg_len < sizeof(struct nlmsghdr) ||
+		    nlh->nlmsg_len - sizeof(struct nlmsghdr) > INT_MAX) {
+			pr_err("Corrupted netns image: invalid nlmsg_len %u\n",
+			       nlh->nlmsg_len);
+			goto out;
+		}
+
 		p = xrealloc(nlh, nlh->nlmsg_len);
 		if (p == NULL)
 			goto out;
