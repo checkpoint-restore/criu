@@ -1,4 +1,6 @@
 #include <stdio.h>
+#include <limits.h>
+#include <stdint.h>
 #include <bpf/bpf.h>
 
 #include "common/compiler.h"
@@ -31,17 +33,25 @@ struct bpfmap_data_rst *bpfmap_data_hash_table[BPFMAP_DATA_TABLE_SIZE];
 
 static int bpfmap_data_read(struct cr_img *img, struct bpfmap_data_rst *r)
 {
-	unsigned long bytes = r->bde->keys_bytes + r->bde->values_bytes;
+	uint64_t bytes = (uint64_t)r->bde->keys_bytes +
+			 r->bde->values_bytes;
+
+	if (bytes > INT_MAX) {
+		pr_err("BPF map data size exceeds INT_MAX\n");
+		return -1;
+	}
+
 	if (!bytes)
 		return 0;
 
-	r->data = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+	r->data = mmap(NULL, (size_t)bytes, PROT_READ | PROT_WRITE,
+		       MAP_SHARED | MAP_ANONYMOUS, 0, 0);
 	if (r->data == MAP_FAILED) {
 		pr_perror("Can't map mem for bpfmap buffers");
 		return -1;
 	}
 
-	return read_img_buf(img, r->data, bytes);
+	return read_img_buf(img, r->data, (int)bytes);
 }
 
 int do_collect_bpfmap_data(struct bpfmap_data_rst *r, ProtobufCMessage *msg, struct cr_img *img,
