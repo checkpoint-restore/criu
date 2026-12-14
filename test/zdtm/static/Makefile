@@ -37,6 +37,7 @@ TST_NOFILE	:=				\
 		unbound_sock			\
 		sched_prio00			\
 		sched_policy00			\
+		mseal00				\
 		socket_listen			\
 		socket_listen6			\
 		socket_listen4v6		\
