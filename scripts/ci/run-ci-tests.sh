@@ -301,6 +301,8 @@ run_non_shardable_tests() {
 	./test/zdtm.py run "${LAZY_OPTS[@]}" --remote-lazy-pages --tls
 	# Private memfd mappings are premapped before asyncd is started.
 	./test/zdtm.py run -t zdtm/static/shmemfd-priv --lazy-pages
+	# A failed lazy-pages daemon must not leave the restored task running
+	make -C test/others/lazy-pages-fail/ run
 	if criu/criu check --feature compress; then
 		./test/zdtm.py run -t zdtm/static/maps00 --lazy-pages --compress
 		./test/zdtm.py run -t zdtm/static/compress_pages00 --remote-lazy-pages --compress

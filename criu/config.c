@@ -786,6 +786,7 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 		{ "compress-block", required_argument, 0, 1103 },
 		{ "decompress-threads", required_argument, 0, 1104 },
 		{ "plugin-option", required_argument, 0, 1105 },
+		{ "page-server-timeout", required_argument, 0, 1106 },
 		{},
 	};
 
@@ -1139,6 +1140,15 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 			if (xatoi(optarg, &opts.ps_socket) || opts.ps_socket < 0)
 				goto bad_arg;
 			break;
+		case 1106: {
+			int timeout;
+
+			/* TCP_USER_TIMEOUT takes milliseconds in an int */
+			if (xatoi(optarg, &timeout) || timeout < 0 || timeout > INT_MAX / 1000)
+				goto bad_arg;
+			opts.ps_timeout = timeout;
+			break;
+		}
 		case 1092:
 			SET_CHAR_OPTS(tls_cacert, optarg);
 			break;

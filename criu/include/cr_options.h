@@ -178,6 +178,7 @@ struct cr_options {
 	unsigned short port;
 	char *addr;
 	int ps_socket;
+	unsigned int ps_timeout;
 	int track_mem;
 	char *img_parent;
 	int auto_dedup;
