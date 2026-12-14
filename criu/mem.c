@@ -216,6 +216,27 @@ static bool is_stack(struct pstree_item *item, unsigned long vaddr)
 }
 
 /*
+ * A restore can populate pages absent from the image. Check coverage
+ * without advancing the reader page-xfer still needs to validate holes.
+ */
+static bool parent_covers_page(struct page_xfer *xfer, unsigned long addr)
+{
+	struct page_read *pr = xfer->parent;
+
+	while (xfer->parent_index < pr->nr_pmes) {
+		PagemapEntry *pe = pr->pmes[xfer->parent_index];
+		unsigned long start = (unsigned long)decode_pointer(pe->vaddr);
+
+		if (addr < start)
+			return false;
+		if (addr < start + pagemap_len(pe))
+			return pagemap_present(pe) || pagemap_in_parent(pe);
+		xfer->parent_index++;
+	}
+	return false;
+}
+
+/*
  * This routine finds out what memory regions to grab from the
  * dumpee. The iovs generated are then fed into vmsplice to
  * put the memory into the page-pipe's pipe.
@@ -225,7 +246,7 @@ static bool is_stack(struct pstree_item *item, unsigned long vaddr)
  */
 
 static int generate_iovs(struct pstree_item *item, struct vma_area *vma, struct page_pipe *pp, pmc_t *pmc, u64 *pvaddr,
-			 bool has_parent)
+			 bool has_parent, struct page_xfer *restored)
 {
 	unsigned long nr_scanned;
 	unsigned long pages[3] = {};
@@ -287,7 +308,8 @@ static int generate_iovs(struct pstree_item *item, struct vma_area *vma, struct 
 		 * ensures PIE never has to decode LZ4.
 		 */
 		if (has_parent && !self_contained &&
-		    page_in_parent(page_info.softdirty)) {
+		    page_in_parent(page_info.softdirty) &&
+		    (!restored || parent_covers_page(restored, vaddr))) {
 			ret = page_pipe_add_hole(pp, vaddr, PP_HOLE_PARENT);
 			st = 0;
 		} else {
@@ -413,7 +435,8 @@ static int detect_pid_reuse(struct pstree_item *item, struct proc_pid_stat *pps,
 
 	/* Check pid reuse using pidfds */
 	if (pidfd_store_ready())
-		return pidfd_store_check_pid_reuse(item->pid->real);
+		return pidfd_store_check_pid_reuse(item->pid->real, vpid(item),
+						   parent_ie ? parent_ie->dump_criu_run_id : NULL);
 
 	if (!parent_ie || !parent_ie->has_dump_uptime) {
 		pr_err("Pid-reuse detection failed: parent inventory has no uptime\n");
@@ -531,6 +554,15 @@ static int generate_vma_iovs(struct pstree_item *item, struct vma_area *vma, str
 		has_parent = false;
 	}
 
+	/*
+	 * Limit restore tracking to ordinary private anonymous mappings.
+	 * Pre-dumps and page servers have no local parent reader.
+	 */
+	if (has_parent && pidfd_store_from_restore() &&
+	    (pre_dump || opts.use_page_server || !vma_area_is(vma, VMA_ANON_PRIVATE) ||
+	     should_dump_entire_vma(vma->e)))
+		has_parent = false;
+
 	if (pmc_get_map(pmc, vma))
 		return -1;
 
@@ -538,7 +570,8 @@ static int generate_vma_iovs(struct pstree_item *item, struct vma_area *vma, str
 		return add_shmem_area(item->pid->real, vma->e, pmc);
 	vaddr = vma->e->start;
 again:
-	ret = generate_iovs(item, vma, pp, pmc, &vaddr, has_parent);
+	ret = generate_iovs(item, vma, pp, pmc, &vaddr, has_parent,
+			    has_parent && pidfd_store_from_restore() ? xfer : NULL);
 	if (ret == -EAGAIN) {
 		BUG_ON(!(pp->flags & PP_CHUNK_MODE));
 
