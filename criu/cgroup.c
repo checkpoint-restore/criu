@@ -1312,10 +1312,21 @@ static int userns_move(void *arg, int fd, pid_t pid)
 	return 0;
 }
 
+static bool has_cgns_prefix(CgSetEntry *se)
+{
+	int i;
+
+	for (i = 0; i < se->n_ctls; i++)
+		if (se->ctls[i]->has_cgns_prefix)
+			return true;
+
+	return false;
+}
+
 static int prepare_cgns(CgSetEntry *se)
 {
 	int i;
-	bool do_unshare = false;
+	bool do_unshare = has_cgns_prefix(se);
 
 	for (i = 0; i < se->n_ctls; i++) {
 		char aux[PATH_MAX];
@@ -1355,19 +1366,21 @@ static int prepare_cgns(CgSetEntry *se)
 		 * namespace boundary at /unsprefix" without first entering that, doing
 		 * the unshare, and then entering the rest of the path.
 		 */
-		if (ce->has_cgns_prefix) {
-			char tmp = ce->path[ce->cgns_prefix];
-			ce->path[ce->cgns_prefix] = '\0';
+		/*
+		 * A missing prefix means the namespace is rooted at / on
+		 * this hierarchy. If a v1 controller requires unshare(),
+		 * enter the unified root first. With nsdelegate, we cannot
+		 * move outside the new namespace afterwards.
+		 */
+		if (ce->has_cgns_prefix || (do_unshare && !ce->name[0])) {
+			int len = ce->has_cgns_prefix ? ce->cgns_prefix : 1;
 
-			pr_info("setting cgns prefix to %s\n", ce->path);
-			snprintf(aux + aux_off, sizeof(aux) - aux_off, "/%s/cgroup.procs", ce->path);
-			ce->path[ce->cgns_prefix] = tmp;
+			pr_info("setting cgns prefix to %.*s\n", len, ce->path);
+			snprintf(aux + aux_off, sizeof(aux) - aux_off, "/%.*s/cgroup.procs", len, ce->path);
 			if (userns_call(userns_move, 0, aux, strlen(aux) + 1, -1) < 0) {
 				pr_perror("couldn't set cgns prefix %s", aux);
 				return -1;
 			}
-
-			do_unshare = true;
 		}
 	}
 
@@ -1424,17 +1437,6 @@ static int move_in_cgroup(CgSetEntry *se)
 	}
 
 	return 0;
-}
-
-static bool has_cgns_prefix(CgSetEntry *se)
-{
-	int i;
-
-	for (i = 0; i < se->n_ctls; i++)
-		if (se->ctls[i]->has_cgns_prefix)
-			return true;
-
-	return false;
 }
 
 /*
