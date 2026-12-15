@@ -283,6 +283,10 @@ static int tls_x509_setup_creds(void)
 	}
 
 	ret = gnutls_certificate_set_x509_trust_file(x509_cred, cacert, pem);
+	if (ret < 0 && opts.tls_cacert) {
+		tls_perror("Can't load CA certificates", ret);
+		return -1;
+	}
 	if (ret == 0) {
 		pr_info("No trusted CA certificates added (%s)\n", cacert);
 		if (opts.tls_cacert)
