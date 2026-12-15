@@ -70,6 +70,12 @@
 #define DEFAULT_XFER_LEN (1 << 20)
 #define MAX_XFER_LEN	 (4 << 20)
 
+/*
+ * A #PF is served along with the pages that follow it, the task is
+ * likely to touch them next
+ */
+#define PF_XFER_LEN (64 << 10)
+
 static mutex_t *lazy_sock_mutex;
 
 struct lazy_iov {
@@ -1179,6 +1185,7 @@ static bool is_page_queued(struct lazy_pages_info *lpi, unsigned long addr)
 static int handle_page_fault(struct lazy_pages_info *lpi, struct uffd_msg *msg)
 {
 	struct lazy_iov *iov;
+	unsigned long end;
 	__u64 address;
 	int ret;
 
@@ -1193,7 +1200,9 @@ static int handle_page_fault(struct lazy_pages_info *lpi, struct uffd_msg *msg)
 	if (!iov)
 		return uffd_zero(lpi, address, 1);
 
-	iov = extract_range(iov, address, address + PAGE_SIZE);
+	end = min(iov->end, (unsigned long)address + PF_XFER_LEN);
+
+	iov = extract_range(iov, address, end);
 	if (!iov)
 		return -1;
 
@@ -1201,7 +1210,7 @@ static int handle_page_fault(struct lazy_pages_info *lpi, struct uffd_msg *msg)
 
 	update_xfer_len(lpi, true);
 
-	ret = uffd_handle_pages(lpi, iov->img_start, 1, PR_ASYNC | PR_ASAP);
+	ret = uffd_handle_pages(lpi, iov->img_start, (end - address) / PAGE_SIZE, PR_ASYNC | PR_ASAP);
 	if (ret < 0) {
 		lp_err(lpi, "Error during regular page copy\n");
 		return -1;
