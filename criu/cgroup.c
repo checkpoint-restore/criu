@@ -1298,16 +1298,20 @@ static int userns_move(void *arg, int fd, pid_t pid)
 	}
 
 	cg = get_service_fd(CGROUP_YARD);
-	err = fd = openat(cg, arg, O_WRONLY);
-	if (fd >= 0) {
-		err = write(fd, pidbuf, len);
-		close(fd);
+	fd = openat(cg, arg, O_WRONLY);
+	if (fd < 0) {
+		err = errno;
+		pr_perror("Can't open %s", (char *)arg);
+		return -err;
 	}
 
-	if (err < 0) {
-		pr_perror("Can't move %s into %s (%d/%d)", pidbuf, (char *)arg, err, fd);
-		return -1;
+	if (write(fd, pidbuf, len) < 0) {
+		err = errno;
+		pr_perror("Can't move %s into %s", pidbuf, (char *)arg);
+		close(fd);
+		return -err;
 	}
+	close(fd);
 
 	return 0;
 }
@@ -1374,11 +1378,16 @@ static int prepare_cgns(CgSetEntry *se)
 		 */
 		if (ce->has_cgns_prefix || (do_unshare && !ce->name[0])) {
 			int len = ce->has_cgns_prefix ? ce->cgns_prefix : 1;
+			int ret;
 
 			pr_info("setting cgns prefix to %.*s\n", len, ce->path);
 			snprintf(aux + aux_off, sizeof(aux) - aux_off, "/%.*s/cgroup.procs", len, ce->path);
-			if (userns_call(userns_move, 0, aux, strlen(aux) + 1, -1) < 0) {
-				pr_perror("couldn't set cgns prefix %s", aux);
+			ret = userns_call(userns_move, 0, aux, strlen(aux) + 1, -1);
+			if (ret < 0) {
+				if (ret == -EBUSY && !ce->name[0])
+					pr_err("Cannot enter %s, use --join-ns cgroup with a saved namespace\n", aux);
+				else
+					pr_err("Couldn't set cgns prefix %s\n", aux);
 				return -1;
 			}
 		}
@@ -1466,12 +1475,20 @@ static int prepare_cgns_ignore(CgSetEntry *se)
 
 int prepare_cgroup_namespace(struct pstree_item *root_task)
 {
+	struct join_ns *jn;
 	CgSetEntry *se;
 
 	if (root_task->parent) {
 		pr_err("Expecting root_task to restore cgroup namespace\n");
 		return -1;
 	}
+
+	/* join_namespaces() enters the supplied namespace after we move
+	 * to the final cgroup. Its root need not accept processes.
+	 */
+	list_for_each_entry(jn, &opts.join_ns, list)
+		if (jn->nd == &cgroup_ns_desc)
+			return 0;
 
 	/*
 	 * If on dump all dumped tasks are in same cgset with criu we don't
