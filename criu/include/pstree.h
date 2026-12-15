@@ -1,6 +1,8 @@
 #ifndef __CR_PSTREE_H__
 #define __CR_PSTREE_H__
 
+#include <sys/resource.h>
+
 #include "common/list.h"
 #include "common/lock.h"
 #include "pid.h"
@@ -63,6 +65,10 @@ struct dmp_info {
 	struct parasite_ctl *parasite_ctl;
 	struct parasite_thread_ctl **thread_ctls;
 	uint64_t *thread_sp;
+
+	/* RLIMIT_NOFILE of the task, if it was raised while dumping */
+	struct rlimit64 nofile;
+	bool nofile_raised;
 
 	/*
 	 * Although we don't support dumping different struct creds in general,

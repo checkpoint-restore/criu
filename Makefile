@@ -487,6 +487,7 @@ shellcheck:
 	shellcheck -x test/others/crit/*.sh test/others/criu-coredump/*.sh
 	shellcheck -x test/others/config-file/*.sh
 	shellcheck -x test/others/action-script/*.sh
+	shellcheck -x test/others/nofile/*.sh
 	shellcheck -x contrib/criu-service-client/test/*.sh
 	shellcheck -x test/others/compression/*/*.sh
 
