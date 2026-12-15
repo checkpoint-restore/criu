@@ -562,19 +562,6 @@ Esyntax:
 	return -1;
 }
 
-extern char *index(const char *s, int c);
-
-static size_t parse_size(char *optarg)
-{
-	if (index(optarg, 'K'))
-		return (size_t)KILO(atol(optarg));
-	else if (index(optarg, 'M'))
-		return (size_t)MEGA(atol(optarg));
-	else if (index(optarg, 'G'))
-		return (size_t)GIGA(atol(optarg));
-	return (size_t)atol(optarg);
-}
-
 static int parse_size_strict(const char *value, size_t *size)
 {
 	unsigned long long number, multiplier = 1;
@@ -1057,7 +1044,8 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 			SET_CHAR_OPTS(freeze_cgroup, optarg);
 			break;
 		case 1069:
-			opts.ghost_limit = parse_size(optarg);
+			if (parse_size_strict(optarg, &opts.ghost_limit))
+				goto bad_arg;
 			break;
 		case 1070:
 			if (irmap_scan_path_add(optarg)) {
