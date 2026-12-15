@@ -525,7 +525,7 @@ free_iovs:
  * Purge range (addr, addr + len) from lazy_iovs. The range may
  * cover several continuous IOVs.
  */
-static int __drop_iovs(struct list_head *iovs, unsigned long addr, int len)
+static int __drop_iovs(struct list_head *iovs, unsigned long addr, unsigned long len)
 {
 	struct lazy_iov *iov, *n;
 
@@ -533,7 +533,7 @@ static int __drop_iovs(struct list_head *iovs, unsigned long addr, int len)
 		unsigned long start = iov->start;
 		unsigned long end = iov->end;
 
-		if (len <= 0 || addr + len < start)
+		if (!len || addr + len < start)
 			break;
 
 		if (addr >= end)
@@ -583,7 +583,7 @@ static int __drop_iovs(struct list_head *iovs, unsigned long addr, int len)
 	return 0;
 }
 
-static int drop_iovs(struct lazy_pages_info *lpi, unsigned long addr, int len)
+static int drop_iovs(struct lazy_pages_info *lpi, unsigned long addr, unsigned long len)
 {
 	if (__drop_iovs(&lpi->iovs, addr, len))
 		return -1;
