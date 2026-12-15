@@ -30,6 +30,7 @@
 #include <sys/syscall.h>
 #include "kerndat.h"
 #include "fs-magic.h"
+#include "mount.h"
 #include "mount-v2.h"
 #include "linux/mount.h"
 #include "fault-injection.h"
@@ -639,7 +640,7 @@ static bool mount_api_unavailable(int err)
 }
 
 /* Return -EOPNOTSUPP to retry with mount(2). */
-static int __new_open_cgroupfs(const char *controller)
+static int __new_open_cgroupfs(const char *controller, const char *source)
 {
 	const char *fstype = controller[0] == 0 ? "cgroup2" : "cgroup";
 	int fsfd, fd, isolate = 0;
@@ -651,6 +652,13 @@ static int __new_open_cgroupfs(const char *controller)
 			return -EOPNOTSUPP;
 		pr_perror("Unable to open the cgroup file system");
 		return -1;
+	}
+
+	if (source && cr_fsconfig(fsfd, FSCONFIG_SET_STRING, "source", source, 0)) {
+		if (mount_api_unavailable(errno))
+			goto fallback;
+		pr_perror("Unable to set cgroup2 mount source to %s", source);
+		goto err;
 	}
 
 	if (strstartswith(controller, namestr)) {
@@ -869,24 +877,59 @@ err:
 	return -1;
 }
 
-static int mount_cgroup2_yard(char *path)
+/* The internal yard has no image source and needs a writable mount. */
+static int attach_cgroup2(char *path, const char *source)
 {
 	int fd, ret;
 
-	fd = kdat.has_fsopen ? __new_open_cgroupfs("") : -EOPNOTSUPP;
+	fd = kdat.has_fsopen ? __new_open_cgroupfs("", source) : -EOPNOTSUPP;
 	if (fd == -EOPNOTSUPP)
-		return mount_cgroup2_legacy(path, true);
+		return mount_cgroup2_legacy(path, !source);
 	if (fd < 0)
 		return -1;
 	ret = sys_move_mount(fd, "", AT_FDCWD, path, MOVE_MOUNT_F_EMPTY_PATH);
 	if (ret && mount_api_unavailable(errno)) {
 		close(fd);
-		return mount_cgroup2_legacy(path, true);
+		return mount_cgroup2_legacy(path, !source);
 	}
 	if (ret)
 		pr_perror("Unable to attach cgroup2 at %s", path);
 	close(fd);
 	return ret;
+}
+
+/*
+ * A container may share the initial cgroup namespace. Replaying the
+ * image's superblock options would undo a host remount since checkpoint.
+ * Restore only the per-mount flags, including ones merged into mountflags.
+ */
+int cgroup2_mount(struct mount_info *mi, const char *src, const char *fstype, unsigned long mountflags)
+{
+	char *path = service_mountpoint(mi);
+	int initial = in_init_cgroupns();
+
+	if (initial < 0)
+		return -1;
+	if (!initial)
+		return mount(src, path, fstype, mountflags, NULL);
+
+	if (attach_cgroup2(path, src))
+		return -1;
+
+	if (mount(NULL, path, NULL, MS_PRIVATE, NULL)) {
+		pr_perror("Unable to make cgroup2 private at %s", path);
+		goto err;
+	}
+	mountflags &= MS_MNT_KNOWN_FLAGS;
+	if (mount(NULL, path, NULL, MS_REMOUNT | MS_BIND | mountflags, NULL)) {
+		pr_perror("Unable to restore cgroup2 mount flags at %s", path);
+		goto err;
+	}
+	return 0;
+err:
+	if (umount2(path, MNT_DETACH))
+		pr_perror("Unable to detach %s", path);
+	return -1;
 }
 
 static int open_cgroupfs(struct cg_ctl *cc)
@@ -904,7 +947,7 @@ static int open_cgroupfs(struct cg_ctl *cc)
 	}
 
 	if (kdat.has_fsopen) {
-		fd = __new_open_cgroupfs(cc->name);
+		fd = __new_open_cgroupfs(cc->name, NULL);
 		if (fd != -EOPNOTSUPP)
 			return fd;
 	}
@@ -2413,7 +2456,7 @@ static int prepare_cgroup_sfd(CgroupEntry *ce)
 				return -1;
 			}
 			if (!ctrl->cnames[0][0]) {
-				if (mount_cgroup2_yard(paux))
+				if (attach_cgroup2(paux, NULL))
 					return -1;
 			} else if (mount("none", paux, fstype, 0, opt) < 0) {
 				pr_perror("\tCan't mount controller dir %s", paux);

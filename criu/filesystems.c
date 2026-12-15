@@ -16,6 +16,7 @@
 #include "kerndat.h"
 #include "protobuf.h"
 #include "autofs.h"
+#include "cgroup.h"
 #include "util.h"
 #include "fs-magic.h"
 #include "tty.h"
@@ -818,6 +819,7 @@ static struct fstype fstypes[] = {
 	{
 		.name = "cgroup2",
 		.code = FSTYPE__CGROUP2,
+		.mount = cgroup2_mount,
 		.parse = cgroup_parse,
 		.sb_equal = cgroup_sb_equal,
 	},
