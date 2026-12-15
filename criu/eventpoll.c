@@ -26,6 +26,7 @@
 #include "kerndat.h"
 #include "file-ids.h"
 #include "kcmp-ids.h"
+#include "plugin.h"
 
 #include "protobuf.h"
 #include "images/eventpoll.pb-c.h"
@@ -252,6 +253,7 @@ static int find_tfd_bsearch(pid_t pid, int efd, int fds[], size_t nr_fds, int tf
 
 static int dump_one_eventpoll(int lfd, u32 id, const struct fd_parms *p)
 {
+	bool check_targets = !list_empty(&cr_plugin_ctl.hook_chain[CR_PLUGIN_HOOK__CHECK_EPOLL_TARGET]);
 	toff_t *toff = NULL;
 	EventpollFileEntry *e = NULL;
 	FileEntry *fe = NULL;
@@ -279,12 +281,8 @@ static int dump_one_eventpoll(int lfd, u32 id, const struct fd_parms *p)
 	fe->id = e->id;
 	fe->epfd = e;
 
-	/*
-	 * In regular case there is no so many dup'ed
-	 * descriptors so instead of complex mappings
-	 * lets rather walk over members with O(n^2)
-	 */
-	if (p->dfds) {
+	/* KCMP_EPOLL_TFD distinguishes watches added with the same fd number by their offset. */
+	if (e->n_tfd && (p->dfds || check_targets)) {
 		toff = xmalloc(sizeof(*toff) * e->n_tfd);
 		if (!toff)
 			goto out;
@@ -301,6 +299,20 @@ static int dump_one_eventpoll(int lfd, u32 id, const struct fd_parms *p)
 				toff[i].off = toff[i - 1].off + 1;
 
 		qsort(toff, e->n_tfd, sizeof(*toff), toff_cmp_idx);
+	}
+
+	if (check_targets) {
+		for (i = 0; i < e->n_tfd; i++) {
+			EventpollTfdEntry *target = e->tfd[i];
+			int err = run_plugins_all(CHECK_EPOLL_TARGET, lfd, target->tfd, toff[i].off,
+						  kdev_to_odev(target->dev), target->inode,
+						  target->has_dev && target->has_inode);
+
+			if (err && err != -ENOTSUP) {
+				pr_err("Plugin rejected target %u of epoll file %#x: %d\n", target->tfd, id, err);
+				goto out;
+			}
+		}
 	}
 
 	/*
