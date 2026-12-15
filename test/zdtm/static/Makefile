@@ -187,6 +187,7 @@ TST_NOFILE	:=				\
 		uptime_grow			\
 		session00			\
 		rlimits00			\
+		rlimit_nofile_full		\
 		pty00				\
 		pty01				\
 		pty-console			\
