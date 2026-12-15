@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <signal.h>
 #include <limits.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
@@ -378,7 +379,7 @@ static inline rlim_t encode_rlim(rlim_t val)
 	return val == RLIM_INFINITY ? -1 : val;
 }
 
-static int dump_task_rlimits(int pid, TaskRlimitsEntry *rls)
+static int dump_task_rlimits(struct pstree_item *item, int pid, TaskRlimitsEntry *rls)
 {
 	int res;
 
@@ -389,6 +390,9 @@ static int dump_task_rlimits(int pid, TaskRlimitsEntry *rls)
 			pr_perror("Can't get rlimit %d", res);
 			return -1;
 		}
+
+		if (res == RLIMIT_NOFILE && dmpi(item)->nofile_raised)
+			lim = dmpi(item)->nofile;
 
 		rls->rlimits[res]->cur = encode_rlim(lim.rlim_cur);
 		rls->rlimits[res]->max = encode_rlim(lim.rlim_max);
@@ -821,7 +825,7 @@ static int dump_task_core_all(struct parasite_ctl *ctl, struct pstree_item *item
 	if (ret)
 		goto err;
 
-	ret = dump_task_rlimits(pid, core->tc->rlimits);
+	ret = dump_task_rlimits(item, pid, core->tc->rlimits);
 	if (ret)
 		goto err;
 
@@ -1316,6 +1320,66 @@ static int dump_task_cgroup(struct parasite_ctl *parasite_ctl, const struct pstr
 	}
 
 	return 0;
+}
+
+#define NOFILE_ROOM 16
+
+/*
+ * The parasite needs a few file descriptors in the task. A task that has
+ * used up RLIMIT_NOFILE can't provide them, so make some room while we
+ * are working on it.
+ */
+static void nofile_make_room(struct pstree_item *item)
+{
+	pid_t pid = item->pid->real;
+	struct rlimit64 lim, new;
+	struct dirent *de;
+	int nr = 0;
+	DIR *dir;
+
+	if (item->pid->state == TASK_DEAD)
+		return;
+
+	if (syscall(__NR_prlimit64, pid, RLIMIT_NOFILE, NULL, &lim)) {
+		pr_pwarn("Can't get RLIMIT_NOFILE of %d", pid);
+		return;
+	}
+	if (lim.rlim_cur == RLIM_INFINITY)
+		return;
+
+	dir = opendir_proc(pid, "fd");
+	if (!dir)
+		return;
+	while ((de = readdir(dir)))
+		nr++;
+	closedir(dir);
+
+	if (nr + NOFILE_ROOM < lim.rlim_cur)
+		return;
+
+	new.rlim_cur = lim.rlim_cur + NOFILE_ROOM;
+	new.rlim_max = max(lim.rlim_max, new.rlim_cur);
+	if (syscall(__NR_prlimit64, pid, RLIMIT_NOFILE, &new, NULL)) {
+		pr_pwarn("Can't raise RLIMIT_NOFILE of %d, the dump may fail", pid);
+		return;
+	}
+
+	pr_info("Raised RLIMIT_NOFILE of %d from %lu to %lu\n", pid, (unsigned long)lim.rlim_cur,
+		(unsigned long)new.rlim_cur);
+	dmpi(item)->nofile = lim;
+	dmpi(item)->nofile_raised = true;
+}
+
+static void nofile_restore(struct pstree_item *item)
+{
+	struct dmp_info *di = dmpi(item);
+
+	if (!di->nofile_raised)
+		return;
+
+	if (syscall(__NR_prlimit64, item->pid->real, RLIMIT_NOFILE, &di->nofile, NULL))
+		pr_perror("Can't restore RLIMIT_NOFILE of %d", item->pid->real);
+	di->nofile_raised = false;
 }
 
 static int pre_dump_one_task(struct pstree_item *item, InventoryEntry *parent_ie)
@@ -1848,9 +1912,13 @@ int cr_pre_dump_tasks(pid_t pid)
 	if (get_parent_inventory(&parent_ie))
 		goto err;
 
-	for_each_pstree_item(item)
-		if (pre_dump_one_task(item, parent_ie))
+	for_each_pstree_item(item) {
+		nofile_make_room(item);
+		ret = pre_dump_one_task(item, parent_ie);
+		nofile_restore(item);
+		if (ret)
 			goto err;
+	}
 
 	ret = cr_dump_shmem();
 	if (ret)
@@ -2154,7 +2222,10 @@ int cr_dump_tasks(pid_t pid)
 		goto err;
 
 	for_each_pstree_item(item) {
-		if (dump_one_task(item, parent_ie))
+		nofile_make_room(item);
+		ret = dump_one_task(item, parent_ie);
+		nofile_restore(item);
+		if (ret)
 			goto err;
 	}
 
