@@ -95,6 +95,15 @@ message thread_sas_entry {
 	required uint32			ss_flags	= 3;
 }
 
+message sched_attr_entry {
+	optional uint64			flags		= 1 [(criu).hex = true];
+	optional uint64			runtime		= 2;
+	optional uint64			deadline	= 3;
+	optional uint64			period		= 4;
+	optional uint32			util_min	= 5;
+	optional uint32			util_max	= 6;
+}
+
 message thread_core_entry {
 	required uint64			futex_rla	= 1;
 	required uint32			futex_rla_len	= 2;
@@ -117,6 +126,8 @@ message thread_core_entry {
 	optional uint32			cg_set		= 16;
 	optional uint64			timerslack_ns	= 17;
 	optional uint32			personality	= 18 [(criu).hex = true];
+	optional sched_attr_entry	sched_attr	= 19;
+	optional uint32			ioprio		= 20 [(criu).hex = true];
 }
 
 message task_rlimits_entry {
