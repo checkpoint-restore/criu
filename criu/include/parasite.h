@@ -10,6 +10,7 @@
 #include <time.h>
 #include <signal.h>
 
+#include "mempolicy.h"
 #include "linux/rseq.h"
 
 #include "image.h"
@@ -37,6 +38,7 @@ enum {
 	PARASITE_CMD_CHECK_VDSO_MARK,
 	PARASITE_CMD_CHECK_AIOS,
 	PARASITE_CMD_DUMP_CGROUP,
+	PARASITE_CMD_DUMP_VMA_MEMPOLICY,
 
 	PARASITE_CMD_MAX,
 };
@@ -177,6 +179,18 @@ struct parasite_check_rseq {
 	bool rseq_inited;
 };
 
+/*
+ * One entry per VMA: its start, the policy mode and @words words of
+ * nodes. The parasite fills in the mode and the nodes.
+ */
+struct parasite_vma_mpol_args {
+	unsigned int nr;
+	unsigned int words;
+	u64 data[];
+};
+
+#define VMA_MPOL_STRIDE(words) (2 + (words))
+
 struct parasite_dump_thread {
 	unsigned int *tid_addr;
 	pid_t tid;
@@ -186,6 +200,8 @@ struct parasite_dump_thread {
 	int pdeath_sig;
 	unsigned long timerslack_ns;
 	u32 personality;
+	int mempolicy; /* mode | flags, -1 without NUMA */
+	u64 mempolicy_nodes[CR_MPOL_WORDS];
 	char comm[TASK_COMM_LEN];
 	struct parasite_dump_creds creds[0];
 };

@@ -1987,6 +1987,59 @@ static int prepare_vma_ios(struct pstree_item *t, struct task_restore_args *ta)
 	return ret;
 }
 
+unsigned long vma_mpol_args_size(struct vm_area_list *vmas)
+{
+	if (!kdat.has_numa)
+		return 0;
+	return sizeof(struct parasite_vma_mpol_args) + (unsigned long)vmas->nr * VMA_MPOL_STRIDE(kdat.numa_words) * sizeof(u64);
+}
+
+int parasite_dump_vma_mempolicy(struct parasite_ctl *ctl, struct vm_area_list *vmas)
+{
+	unsigned int stride = VMA_MPOL_STRIDE(kdat.numa_words), nr = 0, i = 0;
+	struct parasite_vma_mpol_args *args;
+	struct vma_area *vma;
+
+	if (!kdat.has_numa)
+		return 0;
+
+	args = compel_parasite_args_s(ctl, vma_mpol_args_size(vmas));
+	args->words = kdat.numa_words;
+	list_for_each_entry(vma, &vmas->h, list) {
+		if (!vma_area_is(vma, VMA_AREA_REGULAR))
+			continue;
+		args->data[(unsigned long)nr++ * stride] = vma->e->start;
+	}
+	args->nr = nr;
+
+	if (compel_rpc_call_sync(PARASITE_CMD_DUMP_VMA_MEMPOLICY, ctl))
+		return -1;
+
+	list_for_each_entry(vma, &vmas->h, list) {
+		u64 *e;
+		size_t n = kdat.numa_words;
+
+		if (!vma_area_is(vma, VMA_AREA_REGULAR))
+			continue;
+		e = args->data + (unsigned long)i++ * stride;
+		if (e[1] == MPOL_DEFAULT)
+			continue;
+
+		while (n && !e[2 + n - 1])
+			n--;
+		vma->e->has_mpol_mode = true;
+		vma->e->mpol_mode = e[1];
+		if (n) {
+			vma->e->mpol_nodes = xmemdup(e + 2, n * sizeof(u64));
+			if (!vma->e->mpol_nodes)
+				return -1;
+			vma->e->n_mpol_nodes = n;
+		}
+	}
+
+	return 0;
+}
+
 int prepare_vmas(struct pstree_item *t, struct task_restore_args *ta)
 {
 	struct vma_area *vma;
@@ -2010,6 +2063,33 @@ int prepare_vmas(struct pstree_item *t, struct task_restore_args *ta)
 
 		if (vma_area_is(vma, VMA_PREMMAPED))
 			vma_premmaped_start(vme) = vma->premmaped_addr;
+	}
+
+	/* The restorer can't follow pointers into our heap, so copy the nodes */
+	ta->vma_mpols = (struct restore_vma_mpol *)rst_mem_align_cpos(RM_PRIVATE);
+	ta->vma_mpols_n = 0;
+	list_for_each_entry(vma, &vmas->h, list) {
+		struct restore_vma_mpol *vm;
+
+		if (!vma->e->has_mpol_mode)
+			continue;
+
+		if (!kdat.has_numa) {
+			pr_warn("This kernel has no NUMA, so VMA %" PRIx64 "-%" PRIx64 " loses its NUMA policy\n",
+				vma->e->start, vma->e->end);
+			continue;
+		}
+
+		vm = rst_mem_alloc(sizeof(*vm), RM_PRIVATE);
+		if (!vm)
+			return -1;
+
+		vm->start = vma->e->start;
+		vm->len = vma_entry_len(vma->e);
+		vm->mode = vma->e->mpol_mode;
+		memset(vm->nodes, 0, sizeof(vm->nodes));
+		memcpy(vm->nodes, vma->e->mpol_nodes, min_t(size_t, vma->e->n_mpol_nodes, CR_MPOL_WORDS) * sizeof(u64));
+		ta->vma_mpols_n++;
 	}
 
 	return prepare_vma_ios(t, ta);

@@ -47,6 +47,8 @@ extern int collect_madv_guards(pid_t pid, struct vm_area_list *vma_area_list);
 
 struct task_restore_args;
 int open_vmas(struct pstree_item *t);
+unsigned long vma_mpol_args_size(struct vm_area_list *vmas);
+int parasite_dump_vma_mempolicy(struct parasite_ctl *ctl, struct vm_area_list *vmas);
 int prepare_vmas(struct pstree_item *t, struct task_restore_args *ta);
 int unmap_guard_pages(struct pstree_item *t);
 int prepare_mappings(struct pstree_item *t);

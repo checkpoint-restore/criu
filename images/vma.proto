@@ -24,4 +24,7 @@ message vma_entry {
 
 	/* file status flags */
 	optional uint32		fdflags	= 10 [(criu).hex = true];
+	/* NUMA policy set with mbind, mode and flags as get_mempolicy gives them */
+	optional uint32		mpol_mode = 12;
+	repeated uint64		mpol_nodes = 13 [(criu).hex = true];
 }
