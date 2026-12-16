@@ -9,4 +9,5 @@ message eventfd_file_entry {
 	required uint32		flags		= 2;
 	required fown_entry	fown		= 3;
 	required uint64		counter		= 4;
+	optional bool		semaphore	= 5;
 }
