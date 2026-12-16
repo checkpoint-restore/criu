@@ -1415,6 +1415,7 @@ static int handle_wait_pid(int sk, int pid)
 	int status;
 
 	if (waitpid(pid, &status, 0) == -1) {
+		resp.has_cr_errno = true;
 		resp.cr_errno = errno;
 		pr_perror("Unable to wait %d", pid);
 		goto out;
