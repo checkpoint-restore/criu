@@ -79,6 +79,21 @@ static int punch_hole(struct page_read *pr, unsigned long off, unsigned long len
 	return 0;
 }
 
+static int flush_bunch(struct page_read *pr)
+{
+	int ret;
+
+	if (!pr->bunch.iov_len)
+		return 0;
+
+	ret = punch_hole(pr, 0, 0, true);
+	if (ret)
+		return ret;
+
+	pr->bunch.iov_len = 0;
+	return 0;
+}
+
 int dedup_one_iovec(struct page_read *pr, unsigned long off, unsigned long len)
 {
 	unsigned long iov_end;
@@ -2007,8 +2022,14 @@ static void close_page_read(struct page_read *pr)
 	page_read_free_cache(pr);
 }
 
-static void reset_pagemap(struct page_read *pr)
+static int reset_pagemap(struct page_read *pr)
 {
+	int ret;
+
+	ret = flush_bunch(pr);
+	if (ret)
+		return ret;
+
 	pr->cvaddr = 0;
 	pr->pi_off = 0;
 	pr->stream_padding = 0;
@@ -2017,10 +2038,10 @@ static void reset_pagemap(struct page_read *pr)
 	pr->curr_pme = -1;
 	pr->pe = NULL;
 
-	/* FIXME: take care of bunch */
-
 	if (pr->parent)
-		reset_pagemap(pr->parent);
+		return reset_pagemap(pr->parent);
+
+	return 0;
 }
 
 /*
@@ -2779,9 +2800,16 @@ void page_read_disable_dedup(struct page_read *pr)
 		page_read_disable_dedup(pr->parent);
 }
 
-void dup_page_read(struct page_read *src, struct page_read *dst)
+int dup_page_read(struct page_read *src, struct page_read *dst)
 {
 	static int dup_ids = 1;
+
+	/*
+	 * The duplicate must not inherit the pending punch batch: the source
+	 * reader owns it and the shared pages image fd would be punched twice.
+	 */
+	if (flush_bunch(src))
+		return -1;
 
 	memcpy(dst, src, sizeof(*dst));
 	INIT_LIST_HEAD(&dst->async);
@@ -2791,11 +2819,13 @@ void dup_page_read(struct page_read *src, struct page_read *dst)
 	dst->blk.cache_vaddr = 0;
 	dst->blk.cache_size = 0;
 	dst->blk.encoded_ctx = NULL;
+	dst->bunch.iov_base = NULL;
+	dst->bunch.iov_len = 0;
 	/*
 	 * UFFD fork readers are shallow duplicates and keep their root lpi alive
 	 * through its reference count. Reuse that root's chain context instead of
 	 * allocating an unowned context that lpi_fini() cannot release.
 	 */
 	dst->blk.encoded_owner = src->blk.encoded_owner;
-	dst->reset(dst);
+	return dst->reset(dst);
 }
