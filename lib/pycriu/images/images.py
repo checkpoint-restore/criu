@@ -473,7 +473,7 @@ class ipc_shm_handler:
     def dump(self, extra, f, pbuff):
         entry = pb2dict.pb2dict(pbuff)
         size = entry['size']
-        data = base64.decodebytes(extra)
+        data = decode_base64_data(extra)
         rounded = round_up(size, sizeof_u32)
         f.write(data[:size])
         f.write(b'\0' * (rounded - size))
