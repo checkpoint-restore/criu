@@ -36,6 +36,13 @@ if resp.type != rpc.PAGE_SERVER:
     sys.exit(1)
 else:
     if resp.success:
+        # kill(0, 0) would succeed too, so check the pid first
+        if resp.ps.pid <= 0:
+            print('Bad page-server pid %d' % (resp.ps.pid))
+            # The page server exits when its first connection is closed
+            socket.create_connection(('127.0.0.1', resp.ps.port),
+                                     timeout=5).close()
+            sys.exit(1)
         # check if pid even exists
         try:
             os.kill(resp.ps.pid, 0)

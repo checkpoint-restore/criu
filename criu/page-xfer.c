@@ -2314,9 +2314,10 @@ no_server:
 		}
 	}
 
+	/* In daemon mode the parent gets the pid of the page server */
 	ret = run_tcp_server(daemon_mode, &ask, cfd, sk);
 	if (ret != 0)
-		return ret > 0 ? 0 : -1;
+		return ret;
 
 	if (tls_x509_init(ask, true)) {
 		close_safe(&ask);
