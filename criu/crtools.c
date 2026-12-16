@@ -322,7 +322,9 @@ int main(int argc, char *argv[], char *envp[])
 		return cr_check() != 0;
 
 	case CR_PAGE_SERVER:
-		return cr_page_server(opts.daemon_mode, false, -1) != 0;
+		ret = cr_page_server(opts.daemon_mode, false, -1);
+		/* A positive value is the pid of the daemonized page server */
+		return opts.daemon_mode ? ret < 0 : ret != 0;
 
 	case CR_SERVICE:
 		return cr_service(opts.daemon_mode);
