@@ -138,8 +138,11 @@ static int send_criu_msg(int socket_fd, CriuResp *msg)
 
 static void set_resp_err(CriuResp *resp)
 {
-	resp->cr_errno = get_cr_errno();
-	resp->has_cr_errno = resp->cr_errno ? true : false;
+	/* Keep the errno if the request handler has already set one. */
+	if (!resp->has_cr_errno) {
+		resp->cr_errno = get_cr_errno();
+		resp->has_cr_errno = resp->cr_errno ? true : false;
+	}
 	resp->cr_errmsg = log_first_err();
 }
 
