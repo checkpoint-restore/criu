@@ -41,6 +41,7 @@
 #include <compel/ptrace.h>
 #include "ptrace-compat.h"
 #include "kerndat.h"
+#include "parasite-syscall.h"
 #include "timerfd.h"
 #include "util.h"
 #include "tun.h"
@@ -1407,6 +1408,21 @@ static int check_timer_cr_ids(void)
 	return 0;
 }
 
+static int check_mdwe(void)
+{
+	if (!kdat.has_mdwe) {
+		pr_warn("MDWE isn't supported\n");
+		return -1;
+	}
+
+	if (!parasite_blob_wx_safe()) {
+		pr_warn("The parasite can't be injected into a task with MDWE on this arch\n");
+		return -1;
+	}
+
+	return 0;
+}
+
 static int check_statmount_by_fd(void)
 {
 	if (!kdat.has_statmount_by_fd) {
@@ -1896,6 +1912,7 @@ static struct feature_list feature_list[] = {
 	{ "ipv6_freebind", check_ipv6_freebind },
 	{ "pagemap_scan", check_pagemap_scan },
 	{ "timer_cr_ids", check_timer_cr_ids },
+	{ "mdwe", check_mdwe },
 	{ "overlayfs_maps", check_overlayfs_maps },
 	{ "pagemap_scan_guard_pages", check_pagemap_scan_guard_pages },
 	{ "statmount_by_fd", check_statmount_by_fd },
