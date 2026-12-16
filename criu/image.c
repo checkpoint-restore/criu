@@ -374,8 +374,10 @@ int write_img_inventory(InventoryEntry *he, const InventoryEntry *parent_ie)
 
 		pe.n_plugins = n_inventory_plugins;
 		pe.plugins = xmalloc(n_inventory_plugins * sizeof(char *));
-		if (!pe.plugins)
-			return -1;
+		if (!pe.plugins) {
+			ret = -1;
+			goto out;
+		}
 
 		list_for_each_entry(p, &inventory_plugins_list, node) {
 			pe.plugins[i] = p->name;
@@ -386,6 +388,7 @@ int write_img_inventory(InventoryEntry *he, const InventoryEntry *parent_ie)
 
 	ret = pb_write_one(img, he, PB_INVENTORY);
 
+out:
 	free_inventory_plugins_list();
 	xfree(pe.plugins);
 
