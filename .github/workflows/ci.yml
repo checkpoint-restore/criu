@@ -171,11 +171,11 @@ jobs:
         ]
         include:
           - experimental: true
-            target: armv7-unstable-cross
+            target: armv7-testing-cross
           - experimental: true
-            target: aarch64-unstable-cross
+            target: aarch64-testing-cross
           - experimental: true
-            target: ppc64-unstable-cross
+            target: ppc64-testing-cross
     steps:
     - uses: actions/checkout@v7
     - name: Run Cross Compilation Targets
