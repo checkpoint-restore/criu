@@ -1421,7 +1421,9 @@ static int premap_priv_vmas(struct pstree_item *t, struct vm_area_list *vmas, vo
 	 * so one pass from the start is enough.
 	 */
 	if (use_provider) {
-		pr->reset(pr);
+		ret = pr->reset(pr);
+		if (ret)
+			return ret;
 		pr->advance(pr);
 	}
 
@@ -1823,7 +1825,9 @@ int prepare_mappings(struct pstree_item *t)
 		rsti(t)->premmapped_len = 0;
 	}
 
-	pr.reset(&pr);
+	ret = pr.reset(&pr);
+	if (ret < 0)
+		goto err_close_pr;
 
 	ret = restore_priv_vma_content(t, &pr);
 	if (ret < 0)
