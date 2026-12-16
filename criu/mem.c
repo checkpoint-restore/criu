@@ -13,6 +13,7 @@
 #include "servicefd.h"
 #include "mem.h"
 #include "mman.h"
+#include "string.h"
 #include "parasite-syscall.h"
 #include "parasite.h"
 #include "page-pipe.h"
@@ -2010,6 +2011,34 @@ int prepare_vmas(struct pstree_item *t, struct task_restore_args *ta)
 
 		if (vma_area_is(vma, VMA_PREMMAPED))
 			vma_premmaped_start(vme) = vma->premmaped_addr;
+	}
+
+	/* The restorer can't follow pointers into our heap, so copy the names */
+	ta->vma_names = (struct restore_vma_name *)rst_mem_align_cpos(RM_PRIVATE);
+	ta->vma_names_n = 0;
+	list_for_each_entry(vma, &vmas->h, list) {
+		struct restore_vma_name *vn;
+
+		if (!vma->e->anon_name)
+			continue;
+
+		/* Shared anon memory may be dumped as memfd, so check for private */
+		if (!kdat.has_anon_vma_name ||
+		    (!vma_area_is(vma, VMA_ANON_PRIVATE) && !kdat.has_anon_shmem_name)) {
+			pr_warn("This kernel can't name VMA %" PRIx64 "-%" PRIx64 ", dropping \"%s\"\n",
+				vma->e->start, vma->e->end, vma->e->anon_name);
+			continue;
+		}
+
+		vn = rst_mem_alloc(sizeof(*vn), RM_PRIVATE);
+		if (!vn)
+			return -1;
+
+		vn->start = vma->e->start;
+		vn->len = vma_entry_len(vma->e);
+		vn->shared = !vma_area_is(vma, VMA_ANON_PRIVATE);
+		__strlcpy(vn->name, vma->e->anon_name, sizeof(vn->name));
+		ta->vma_names_n++;
 	}
 
 	return prepare_vma_ios(t, ta);
