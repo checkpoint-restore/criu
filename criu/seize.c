@@ -8,6 +8,8 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <poll.h>
+#include <limits.h>
 
 #include "int.h"
 #include "common/compiler.h"
@@ -567,6 +569,71 @@ static void cgroupv1_freezer_kludges(int fd, int iter, const struct timespec *re
 	}
 }
 
+static int freezer_events_open(void)
+{
+	char path[PATH_MAX];
+	int fd;
+
+	snprintf(path, sizeof(path), "%s/cgroup.events", opts.freeze_cgroup);
+	fd = open(path, O_RDONLY);
+	if (fd < 0)
+		pr_perror("Unable to open %s", path);
+
+	return fd;
+}
+
+/*
+ * kernfs keeps the event counter per open file and a read of it syncs the
+ * counter, so the state has to be checked after this read: a flip before
+ * it shows in the check, a flip after it wakes poll().
+ */
+static int freezer_events_sync(int fd)
+{
+	char buf[128];
+
+	if (lseek(fd, 0, SEEK_SET) < 0) {
+		pr_perror("Unable to rewind cgroup.events");
+		return -1;
+	}
+
+	if (read(fd, buf, sizeof(buf)) < 0) {
+		pr_perror("Unable to read cgroup.events");
+		return -1;
+	}
+
+	return 0;
+}
+
+static int wait_freezer_event(int fd, int timeout_ms)
+{
+	struct pollfd pfd = { .events = POLLPRI };
+
+	pfd.fd = fd;
+	if (poll(&pfd, 1, timeout_ms) < 0 && errno != EINTR) {
+		pr_perror("Unable to wait on cgroup.events");
+		return -1;
+	}
+
+	return 0;
+}
+
+static int freezer_time_left(const struct timespec *deadline)
+{
+	struct timespec now;
+	long left_ms;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &now)) {
+		pr_perror("Unable to read the clock");
+		return 0;
+	}
+
+	left_ms = (deadline->tv_sec - now.tv_sec) * 1000 + (deadline->tv_nsec - now.tv_nsec) / 1000000;
+	if (left_ms <= 0)
+		return 0;
+
+	return left_ms > INT_MAX ? INT_MAX : (int)left_ms;
+}
+
 static int freeze_processes(void)
 {
 	int fd, exit_code = -1;
@@ -575,7 +642,11 @@ static int freeze_processes(void)
 	static const unsigned long step_ms = 100;
 	/* Since opts.timeout is in seconds, multiply it by 1000 to convert to milliseconds. */
 	unsigned long nr_attempts = (opts.timeout * 1000) / step_ms;
+	unsigned long timeout_ms;
 	unsigned long i = 0;
+	int events_fd = -1;
+	int left_ms;
+	struct timespec deadline;
 
 	const struct timespec req = {
 		.tv_nsec = step_ms * 1000000,
@@ -586,6 +657,7 @@ static int freeze_processes(void)
 		/* If the timeout is 0, wait for at least 10 seconds. */
 		nr_attempts = (10 * 1000) / step_ms;
 	}
+	timeout_ms = nr_attempts * step_ms;
 
 	pr_debug("freezing cgroup %s: %lu x %lums attempts, timeout: %us\n",
 		 opts.freeze_cgroup, nr_attempts, step_ms, opts.timeout);
@@ -615,20 +687,45 @@ static int freeze_processes(void)
 		 * not read @tasks pids while freezer in
 		 * transition stage.
 		 */
-		while (1) {
-			state = get_freezer_state(fd);
-			if (state == FREEZER_ERROR) {
-				close(fd);
-				return -1;
-			}
+		if (cgroup_v2) {
+			events_fd = freezer_events_open();
+			if (events_fd < 0)
+				goto err;
 
-			if (state == FROZEN || i++ == nr_attempts || alarm_timeouted())
+			if (clock_gettime(CLOCK_MONOTONIC, &deadline)) {
+				pr_perror("Unable to read the clock");
+				goto err;
+			}
+			deadline.tv_sec += timeout_ms / 1000;
+		}
+
+		while (1) {
+			if (cgroup_v2 && freezer_events_sync(events_fd))
+				goto err;
+
+			state = get_freezer_state(fd);
+			if (state == FREEZER_ERROR)
+				goto err;
+
+			if (state == FROZEN || alarm_timeouted())
 				break;
 
-			if (!cgroup_v2)
+			if (!cgroup_v2) {
+				if (i++ == nr_attempts)
+					break;
 				cgroupv1_freezer_kludges(fd, i, &req);
+				nanosleep(&req, NULL);
+				continue;
+			}
 
-			nanosleep(&req, NULL);
+			left_ms = freezer_time_left(&deadline);
+			if (!left_ms)
+				break;
+
+			if (wait_freezer_event(events_fd, min(left_ms, (int)step_ms)))
+				goto err;
+
+			i = (timeout_ms - freezer_time_left(&deadline)) / step_ms;
 		}
 
 		if (state != FROZEN) {
@@ -656,6 +753,9 @@ static int freeze_processes(void)
 	}
 
 err:
+	if (events_fd >= 0)
+		close(events_fd);
+
 	if (exit_code == 0 || origin_freezer_state == THAWED) {
 		if (freezer_write_state(fd, THAWED))
 			exit_code = -1;
