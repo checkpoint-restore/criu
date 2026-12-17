@@ -208,6 +208,15 @@ static int dump_thread_common(struct parasite_dump_thread *ti)
 		ti->timerslack_ns = (unsigned long)slack;
 	}
 
+	/* PR_GET_TSC is implemented only on x86, other archs return -EINVAL. */
+	ret = sys_prctl(PR_GET_TSC, (unsigned long)&ti->tsc_mode, 0, 0, 0);
+	if (ret == -EINVAL) {
+		ti->tsc_mode = 0;
+	} else if (ret) {
+		pr_err("Unable to get the TSC mode: %d\n", ret);
+		goto out;
+	}
+
 	ret = sys_prctl(PR_GET_NAME, (unsigned long)&ti->comm, 0, 0, 0);
 	if (ret) {
 		pr_err("Unable to get the thread name: %d\n", ret);
