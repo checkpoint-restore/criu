@@ -41,6 +41,8 @@ run: all
 	sudo -g '#1000' -u '#1000' ./version.py
 	# run the configuration file via RPC test cases
 	./config_file.py build
+	@# Runs as root to read the fds of the setuid criu swrk
+	./ps_fd_leak.py build/imgs_ps
 
 criu: ../../../criu/criu
 	cp ../../../criu/criu $@
