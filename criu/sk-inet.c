@@ -443,6 +443,8 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 			/* Due to kernel code we can use SOL_IP instead of SOL_IPV6 */
 			ret |= dump_opt(sk, SOL_IP, IP_FREEBIND, &ioe->freebind);
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVPKTINFO, &ioe->pktinfo);
+		if (type != SOCK_RAW)
+			ret |= dump_opt(sk, SOL_IP, IP_PKTINFO, &ioe->ipv4_pktinfo);
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_TCLASS, &ioe->tclass);
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVTCLASS, &ioe->recvtclass);
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVERR, &ioe->ipv6_recverr);
@@ -463,6 +465,7 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 
 	ioe->has_freebind = ioe->freebind;
 	ioe->has_pktinfo = !!ioe->pktinfo;
+	ioe->has_ipv4_pktinfo = !!ioe->ipv4_pktinfo;
 	ioe->has_tos = !!ioe->tos;
 	ioe->has_ttl = !!ioe->ttl;
 	ioe->has_recvtos = !!ioe->recvtos;
@@ -885,6 +888,8 @@ int restore_ip_opts(int sk, int family, int proto, IpOptsEntry *ioe)
 			ret |= restore_opt(sk, SOL_IPV6, IPV6_FREEBIND, &ioe->freebind);
 		if (ioe->has_pktinfo)
 			ret |= restore_opt(sk, SOL_IPV6, IPV6_RECVPKTINFO, &ioe->pktinfo);
+		if (ioe->has_ipv4_pktinfo)
+			ret |= restore_opt(sk, SOL_IP, IP_PKTINFO, &ioe->ipv4_pktinfo);
 		if (ioe->has_tclass)
 			ret |= restore_opt(sk, SOL_IPV6, IPV6_TCLASS, &ioe->tclass);
 		if (ioe->has_recvtclass)
