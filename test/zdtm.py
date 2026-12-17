@@ -1041,6 +1041,16 @@ class criu_rpc:
                 criu.opts.ps.fd = int(args.pop(0))
             elif "--page-server" == arg:
                 continue
+            elif "--tls" == arg:
+                criu.opts.tls = True
+            elif "--tls-no-cn-verify" == arg:
+                criu.opts.tls_no_cn_verify = True
+            elif "--tls-key" == arg:
+                criu.opts.tls_key = args.pop(0)
+            elif "--tls-cert" == arg:
+                criu.opts.tls_cert = args.pop(0)
+            elif "--tls-cacert" == arg:
+                criu.opts.tls_cacert = args.pop(0)
             elif "--prev-images-dir" == arg:
                 criu.opts.parent_img = args.pop(0)
             elif "--pre-dump-mode" == arg:
