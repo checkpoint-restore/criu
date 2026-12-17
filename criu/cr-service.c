@@ -1250,23 +1250,22 @@ static int start_page_server_req(int sk, CriuOpts *req, bool daemon_mode)
 	if (daemon_mode) {
 		if (waitpid(pid, &ret, 0) != pid) {
 			pr_perror("Unable to wait %d", pid);
-			goto out;
+			goto out_close;
 		}
 		if (WIFEXITED(ret)) {
 			if (WEXITSTATUS(ret)) {
 				pr_err("Child exited with an error\n");
-				goto out;
+				goto out_close;
 			}
 		} else {
 			pr_err("Child wasn't terminated normally\n");
-			goto out;
+			goto out_close;
 		}
 	}
 
 	count = read(start_pipe[0], &info, sizeof(info));
-	close(start_pipe[0]);
 	if (count != sizeof(info))
-		goto out;
+		goto out_close;
 
 	ps.pid = info.pid;
 	ps.has_port = true;
@@ -1277,6 +1276,8 @@ static int start_page_server_req(int sk, CriuOpts *req, bool daemon_mode)
 	resp.ps = &ps;
 
 	pr_debug("Page server started\n");
+out_close:
+	close(start_pipe[0]);
 out:
 	resp.type = CRIU_REQ_TYPE__PAGE_SERVER;
 	resp.success = success;
