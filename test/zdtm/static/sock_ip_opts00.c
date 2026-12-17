@@ -45,6 +45,7 @@ struct sk_opt sk_opts_v4[] = {
 struct sk_opt sk_opts_v6[] = {
 	{ SOL_IPV6, IPV6_FREEBIND, IP_OPT_VAL },
 	{ SOL_IPV6, IPV6_RECVPKTINFO, IP_OPT_VAL },
+	{ SOL_IP, IP_PKTINFO, !IP_OPT_VAL },
 	{ SOL_IPV6, IPV6_TCLASS, 46 },
 	/*
 	 * Use the opposite value of IP_RECVTOS so that the test fails
