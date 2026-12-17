@@ -330,6 +330,8 @@ class CRIUExceptionExternal(CRIUException):
 
         # Most errors don't set cr_errno, so there is nothing to decode.
         if self.errno == 0:
+            if self.errmsg:
+                return s + self.errmsg.strip()
             return s + "see the criu log for details"
 
         s += "Error(%d): " % (self.errno, )
