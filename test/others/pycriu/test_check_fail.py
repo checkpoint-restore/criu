@@ -21,7 +21,11 @@ def main():
 
     try:
         criu.check()
-    except Exception:
+    except pycriu.CRIUExceptionExternal as e:
+        # The reason sent by criu has to be a part of the exception message
+        if not e.errmsg or e.errmsg.strip() not in str(e):
+            print("FAIL: no error message from criu in: %s" % e)
+            return 1
         print("PASS")
         return 0
 
