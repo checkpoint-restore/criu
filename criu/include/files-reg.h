@@ -18,12 +18,25 @@ struct file_remap {
 	gid_t gid;
 };
 
+enum {
+	RFI_LINK_PATH, /* rfi->path itself */
+	RFI_LINK_FAKE, /* rfi->path with ".cr_link" appended */
+	RFI_LINK_MAX,
+};
+
 struct reg_file_info {
 	struct file_desc d;
 	RegFileEntry *rfe;
 	struct file_remap *remap;
 	bool size_mode_checked;
 	bool is_dir;
+	/*
+	 * The number of parent dirs open_path() created for each link of the
+	 * remap that it has not removed yet, or -1 if there is no such link.
+	 * The rfi is in shared memory, so the criu process can see these and
+	 * remove the links when the restore fails.
+	 */
+	int remap_link_level[RFI_LINK_MAX];
 	/*
 	 * Shared between restoring tasks, so it must not be reassigned
 	 * once the rfi is visible to other tasks.

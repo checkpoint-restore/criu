@@ -818,41 +818,55 @@ int prepare_remaps(void)
 	return ret;
 }
 
-static int clean_one_remap(struct remap_info *ri)
+static int remap_clean_path(struct reg_file_info *rfi, char *ns_path, char *path, size_t size)
 {
-	struct file_remap *remap = ri->rfi->remap;
-	int mnt_id, ret;
 	struct mount_info *mi;
-	char path[PATH_MAX], *rel_path;
-
-	if (remap->rpath[0] == 0)
-		return 0;
+	char *rel_path;
 
 	if (!(root_ns_mask & CLONE_NEWNS)) {
-		snprintf(path, sizeof(path), "/%s", remap->rpath);
-		goto nomntns;
+		if (snprintf(path, size, "/%s", ns_path) >= size) {
+			pr_err("Remap path %s is too long\n", ns_path);
+			return -1;
+		}
+		return 0;
 	}
 
-	mnt_id = ri->rfi->rfe->mnt_id; /* rirfirfe %) */
-	mi = lookup_mnt_id(mnt_id);
+	mi = lookup_mnt_id(rfi->rfe->mnt_id);
 	if (!mi) {
-		pr_err("The %d mount is not found for ghost\n", mnt_id);
+		pr_err("The %d mount is not found for remap\n", rfi->rfe->mnt_id);
 		return -1;
 	}
 
-	rel_path = get_relative_path(remap->rpath, mi->ns_mountpoint);
+	rel_path = get_relative_path(ns_path, mi->ns_mountpoint);
 	if (!rel_path) {
-		pr_err("Can't get path %s relative to %s\n", remap->rpath, mi->ns_mountpoint);
+		pr_err("Can't get path %s relative to %s\n", ns_path, mi->ns_mountpoint);
 		return -1;
 	}
 
-	snprintf(path, sizeof(path), "%s%s%s", service_mountpoint(mi), strlen(rel_path) ? "/" : "", rel_path);
+	if (snprintf(path, size, "%s%s%s", service_mountpoint(mi), strlen(rel_path) ? "/" : "", rel_path) >= size) {
+		pr_err("Remap path %s is too long\n", ns_path);
+		return -1;
+	}
 
 	/* We get here while in service mntns */
 	if (try_remount_writable(mi, false))
 		return -1;
 
-nomntns:
+	return 0;
+}
+
+static int clean_one_remap(struct remap_info *ri)
+{
+	struct file_remap *remap = ri->rfi->remap;
+	char path[PATH_MAX];
+	int ret;
+
+	if (remap->rpath[0] == 0)
+		return 0;
+
+	if (remap_clean_path(ri->rfi, remap->rpath, path, sizeof(path)))
+		return -1;
+
 	pr_info("Unlink remap %s\n", path);
 
 	if (remap->is_dir)
@@ -870,12 +884,54 @@ nomntns:
 	return 0;
 }
 
+/*
+ * Remove the links open_path() left because the restore failed. Otherwise
+ * the next restore of the same images fails to create them.
+ */
+static int clean_remap_links(struct reg_file_info *rfi)
+{
+	char ns_path[PATH_MAX], path[PATH_MAX];
+	int i, level, ret = 0;
+
+	for (i = 0; i < RFI_LINK_MAX; i++) {
+		level = rfi->remap_link_level[i];
+		if (level < 0)
+			continue;
+
+		if (snprintf(ns_path, sizeof(ns_path), "%s%s", rfi->path,
+			     i == RFI_LINK_FAKE ? ".cr_link" : "") >= sizeof(ns_path)) {
+			pr_err("Remap link path %s is too long\n", rfi->path);
+			ret = -1;
+			continue;
+		}
+		if (remap_clean_path(rfi, ns_path, path, sizeof(path))) {
+			ret = -1;
+			continue;
+		}
+
+		pr_info("Unlink remap link %s\n", path);
+		if (unlink(path) && errno != ENOENT) {
+			pr_perror("Couldn't unlink remap link %s", path);
+			ret = -1;
+			continue;
+		}
+
+		if (rm_parent_dirs(AT_FDCWD, path, level))
+			ret = -1;
+		rfi->remap_link_level[i] = -1;
+	}
+
+	return ret;
+}
+
 int try_clean_remaps(bool only_ghosts)
 {
 	struct remap_info *ri;
 	int ret = 0;
 
 	list_for_each_entry(ri, &remaps, list) {
+		ret |= clean_remap_links(ri->rfi);
+
 		if (ri->rpe->remap_type == REMAP_TYPE__GHOST)
 			ret |= clean_one_remap(ri);
 		else if (only_ghosts)
@@ -2050,9 +2106,10 @@ out:
  * retried.
  */
 
-static int rfi_remap(struct reg_file_info *rfi, char *rfi_path, int *level)
+static int rfi_remap(struct reg_file_info *rfi, char *rfi_path, int link, int *level)
 {
 	struct mount_info *mi, *rmi, *tmi;
+	struct stat st;
 	char _path[PATH_MAX], *path = _path;
 	char _rpath[PATH_MAX], *rpath = _rpath;
 	int mntns_root;
@@ -2105,13 +2162,31 @@ out:
 
 	pr_debug("%d: Link %s -> %s\n", tmi->mnt_id, rpath, path);
 out_root:
+	/*
+	 * Record the link before we create it, so that try_clean_remaps()
+	 * removes it even if we are killed inside linkat(). Check first that
+	 * the name is free, so that the record never points at a file that is
+	 * not ours.
+	 */
+	if (fstatat(mntns_root, path, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+		pr_debug("%s is taken\n", path);
+		errno = EEXIST;
+		return 1;
+	}
+	if (errno != ENOENT) {
+		pr_perror("Can't stat %s", path);
+		return -1;
+	}
+
 	*level = make_parent_dirs_if_need(mntns_root, path);
 	if (*level < 0)
 		return -1;
+	rfi->remap_link_level[link] = *level;
 
 	if (linkat_hard(mntns_root, rpath, mntns_root, path, rfi->remap->uid, rfi->remap->gid, 0) < 0) {
 		int errno_saved = errno;
 
+		rfi->remap_link_level[link] = -1;
 		if (!rm_parent_dirs(mntns_root, path, *level) && errno_saved == EEXIST) {
 			errno = errno_saved;
 			return 1;
@@ -2199,6 +2274,7 @@ int open_path(struct file_desc *d,
 	struct reg_file_info *rfi;
 	char _path[PATH_MAX], *path = _path;
 	int inh_fd = -1;
+	int link = -1;
 	size_t len;
 	int ret;
 
@@ -2245,7 +2321,7 @@ int open_path(struct file_desc *d,
 			 * Will have to open it under the ghost one :(
 			 */
 			path = rfi->remap->rpath;
-		} else if ((ret = rfi_remap(rfi, path, &level)) == 1) {
+		} else if ((ret = rfi_remap(rfi, path, RFI_LINK_PATH, &level)) == 1) {
 			/*
 			 * The file whose name we're trying to create
 			 * exists. Need to pick some other one, we're
@@ -2264,13 +2340,16 @@ int open_path(struct file_desc *d,
 			}
 			pr_debug("Fake %s -> %s link\n", rfi->remap->rpath, path);
 
-			if (rfi_remap(rfi, path, &level)) {
+			if (rfi_remap(rfi, path, RFI_LINK_FAKE, &level)) {
 				pr_perror("Can't create even fake link!");
 				goto err;
 			}
+			link = RFI_LINK_FAKE;
 		} else if (ret < 0) {
 			pr_perror("Can't link %s -> %s", rfi->remap->rpath, path);
 			goto err;
+		} else {
+			link = RFI_LINK_PATH;
 		}
 	}
 
@@ -2333,6 +2412,7 @@ ext:
 				pr_perror("Failed to unlink the remap file");
 				goto err;
 			}
+			rfi->remap_link_level[link] = -1;
 			if (rm_parent_dirs(mntns_root, path, level))
 				goto err;
 		}
@@ -2617,6 +2697,7 @@ static int collect_one_regfile(void *o, ProtobufCMessage *base, struct cr_img *i
 {
 	struct reg_file_info *rfi = o;
 	static char dot[] = ".";
+	int n;
 
 	rfi->rfe = pb_msg(base, RegFileEntry);
 	/* change "/foo" into "foo" and "/" into "." */
@@ -2626,6 +2707,8 @@ static int collect_one_regfile(void *o, ProtobufCMessage *base, struct cr_img *i
 		rfi_set_path(rfi, rfi->rfe->name + 1);
 	rfi->remap = NULL;
 	rfi->size_mode_checked = false;
+	for (n = 0; n < RFI_LINK_MAX; n++)
+		rfi->remap_link_level[n] = -1;
 
 	pr_info("Collected [%s] ID %#x\n", rfi->path, rfi->rfe->id);
 	return file_desc_add(&rfi->d, rfi->rfe->id, &reg_desc_ops);
