@@ -38,6 +38,12 @@ fi
 ./test/zdtm.py run -t zdtm/static/pthread00 -f ns --fault 8 --report report || fail
 ./test/zdtm.py run -t zdtm/static/pthread00 -f ns --fault 8 --sibling --report report || fail
 
+# 9 aborts the restore while a ghost file is linked to its old name,
+# or to <name>.cr_link in unlink_mmap03, which takes the old name
+./test/zdtm.py run -t zdtm/static/unlink_fstat00 --fault 9 -f ns,uns --report report || fail
+./test/zdtm.py run -t zdtm/static/unlink_fstat04 --fault 9 -f ns,uns --report report || fail
+./test/zdtm.py run -t zdtm/static/unlink_mmap03 --fault 9 -f ns,uns --report report || fail
+
 ./test/zdtm.py run -t zdtm/static/env00 --fault 5 --report report || fail
 ./test/zdtm.py run -t zdtm/static/maps04 --fault 131 --report report --pre 2:1 || fail
 ./test/zdtm.py run -t zdtm/transition/maps008 --fault 131 --report report --pre 2:1 || fail

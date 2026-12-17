@@ -2351,6 +2351,11 @@ int open_path(struct file_desc *d,
 		} else {
 			link = RFI_LINK_PATH;
 		}
+
+		if (fault_injected(FI_RESTORE_LINKED_REMAP)) {
+			pr_info("fault: Abort with the remap linked to %s\n", path);
+			kill(getpid(), SIGKILL);
+		}
 	}
 
 	mntns_root = mntns_get_root_by_mnt_id(rfi->rfe->mnt_id);
