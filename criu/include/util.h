@@ -174,6 +174,7 @@ extern int is_anon_link_type(char *link, char *type);
 #define CRS_CAN_FAIL 0x1 /* cmd can validly exit with non zero code */
 
 extern int cr_system(int in, int out, int err, char *cmd, char *const argv[], unsigned flags);
+extern int cr_system_status(int in, int out, int err, char *cmd, char *const argv[], unsigned flags, int *status);
 extern int cr_system_userns(int in, int out, int err, char *cmd, char *const argv[], unsigned flags, int userns_pid);
 extern pid_t fork_and_ptrace_attach(int (*child_setup)(void));
 extern int cr_daemon(int nochdir, int noclose, int close_fd);
