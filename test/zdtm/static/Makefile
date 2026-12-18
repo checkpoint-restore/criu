@@ -207,6 +207,7 @@ TST_NOFILE	:=				\
 		unhashed_proc			\
 		cow00				\
 		cow02				\
+		cow_prot			\
 		child_opened_proc		\
 		posix_timers			\
 		sigpending			\
