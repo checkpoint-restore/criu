@@ -106,15 +106,6 @@ int close_service_fd(enum sfd_type type)
 	return 0;
 }
 
-/* Shared, so that forked test processes see the same objects. */
-void *shmalloc(size_t bytes)
-{
-	void *mem;
-
-	mem = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-	return mem == MAP_FAILED ? NULL : mem;
-}
-
 void compel_log_init(int log_fn, unsigned int level)
 {
 }
