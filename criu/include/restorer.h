@@ -115,6 +115,8 @@ struct thread_restore_args {
 	unsigned int siginfo_n;
 
 	int pdeath_sig;
+	bool has_tsc_mode;
+	u32 tsc_mode;
 	bool has_timerslack_ns;
 	unsigned long timerslack_ns;
 	bool has_personality;
@@ -247,6 +249,7 @@ struct task_restore_args {
 #endif
 	int lsm_type;
 	int child_subreaper;
+	bool tsc_sigsegv; /* some thread restores PR_TSC_SIGSEGV */
 	int membarrier_registration_mask;
 	bool has_clone3_set_tid;
 

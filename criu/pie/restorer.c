@@ -442,6 +442,22 @@ static inline int restore_timerslack(struct thread_restore_args *ta)
 	return 0;
 }
 
+static int restore_tsc(struct thread_restore_args *ta)
+{
+	int ret;
+
+	if (!ta->has_tsc_mode)
+		return 0;
+
+	ret = sys_prctl(PR_SET_TSC, ta->tsc_mode, 0, 0, 0);
+	if (ret) {
+		pr_err("Unable to set PR_SET_TSC(%u): %d\n", ta->tsc_mode, ret);
+		return -1;
+	}
+
+	return 0;
+}
+
 static int restore_dumpable_flag(MmEntry *mme)
 {
 	int current_dumpable;
@@ -875,6 +891,10 @@ __visible long __export_restore_thread(struct thread_restore_args *args)
 		goto core_restore_end;
 
 	if (restore_personality(args))
+		goto core_restore_end;
+
+	/* Before seccomp, since the restored filter may block prctl() */
+	if (restore_tsc(args))
 		goto core_restore_end;
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);
@@ -2655,6 +2675,14 @@ __visible long __export_restore_task(struct task_restore_args *args)
 			 fault_injected(FI_VDSO_TRAMPOLINES)))
 		goto core_restore_end;
 
+	/*
+	 * With PR_TSC_SIGSEGV the vdso clock traps, so log with the raw
+	 * syscall. Do it here, before the threads are cloned, so no thread
+	 * sees the pointer change while it's logging.
+	 */
+	if (args->tsc_sigsegv)
+		std_log_set_gettimeofday(NULL);
+
 	/* unmap rt-vdso with restorer blob after restore's finished */
 	if (!has_vdso_proxy)
 		vdso_rt_size = 0;
@@ -2966,6 +2994,9 @@ __visible long __export_restore_task(struct task_restore_args *args)
 		goto core_restore_end;
 
 	if (restore_personality(args->t))
+		goto core_restore_end;
+
+	if (restore_tsc(args->t))
 		goto core_restore_end;
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);
