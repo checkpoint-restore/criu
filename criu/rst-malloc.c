@@ -1,7 +1,9 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
+#include "mman.h"
 #include "page.h"
 #include "rst-malloc.h"
 #include "log.h"
@@ -148,6 +150,51 @@ static struct rst_mem_type_s rst_mems[RST_MEM_TYPES] = {
 	},
 };
 
+/*
+ * The RM_SHARED chunks are shared with the children forked after they are
+ * mapped, but rst_mems[] is not. So a process doesn't allocate from chunks it
+ * inherited, else a child would take the same addresses as its parent and
+ * siblings. The owner page is wiped in a child, so a pid other than ours
+ * (zero, or the parent's on kernels before 4.14, which lack MADV_WIPEONFORK)
+ * means we were forked: forget the inherited chunk and map our own on the
+ * next allocation.
+ */
+static pid_t *shared_owner;
+static bool shared_owner_wiped;
+
+static int shared_check_owner(void)
+{
+	struct rst_mem_type_s *t = &rst_mems[RM_SHARED];
+	pid_t pid;
+
+	/* VM_WIPEONFORK is inherited, so a non-zero owner is always ours */
+	if (shared_owner_wiped && *shared_owner)
+		return 0;
+
+	pid = getpid();
+	if (!shared_owner) {
+		shared_owner = mmap(NULL, page_size(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (shared_owner == MAP_FAILED) {
+			shared_owner = NULL;
+			pr_perror("Can't map the shared memory owner");
+			return -1;
+		}
+		if (madvise(shared_owner, page_size(), MADV_WIPEONFORK))
+			pr_debug("No MADV_WIPEONFORK (kernel before 4.14), checking the shared memory owner by pid\n");
+		else
+			shared_owner_wiped = true;
+	} else if (*shared_owner == pid) {
+		return 0;
+	} else {
+		t->free_mem = NULL;
+		t->free_bytes = 0;
+		t->last = 0;
+	}
+
+	*shared_owner = pid;
+	return 0;
+}
+
 void rst_mem_switch_to_private(void)
 {
 	rst_mems[RM_SHARED].enabled = false;
@@ -265,6 +312,8 @@ int rst_mem_remap(void *to)
 
 void *shmalloc(size_t bytes)
 {
+	if (shared_check_owner())
+		return NULL;
 	rst_mem_align(RM_SHARED);
 	return rst_mem_alloc(bytes, RM_SHARED);
 }
@@ -272,5 +321,7 @@ void *shmalloc(size_t bytes)
 /* Only last chunk can be released */
 void shfree_last(void *ptr)
 {
+	if (shared_check_owner())
+		return;
 	rst_mem_free_last(RM_SHARED);
 }
