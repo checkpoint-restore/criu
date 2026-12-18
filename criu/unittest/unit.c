@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <sched.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 
 #include "log.h"
 #include "util.h"
@@ -19,6 +20,7 @@
 #include "cr_options.h"
 #include "plugin.h"
 #include "hugetlb.h"
+#include "rst-malloc.h"
 
 int parse_statement(int i, char *line, char **configuration);
 void test_extmem(void);
@@ -688,6 +690,50 @@ static void test_vma_pagesize(void)
 	assert(vma_entry_pagesize(&vma) == 0);
 }
 
+#define SHMALLOC_MARK 0x5a5a5a5a
+
+/*
+ * Objects shmalloc()-ed before a fork are shared with the child, but the
+ * child must not allocate from the inherited chunk: its objects would take
+ * the addresses the parent hands out next.
+ */
+static void test_shmalloc_fork(void)
+{
+	struct {
+		int seen;
+		int *addr;
+	} *before;
+	int *mine, status, i;
+	pid_t pid;
+
+	before = shmalloc(sizeof(*before));
+	assert(before);
+	memset(before, 0, sizeof(*before));
+
+	for (i = 0; i < 2; i++) {
+		pid = fork();
+		assert(pid >= 0);
+		if (pid == 0) {
+			int *p = shmalloc(sizeof(*p));
+
+			if (!p || *p == SHMALLOC_MARK)
+				_exit(1);
+			*p = SHMALLOC_MARK;
+			before->seen++;
+			before->addr = p;
+			_exit(0);
+		}
+		assert(waitpid(pid, &status, 0) == pid);
+		assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	}
+	assert(before->seen == 2);
+
+	mine = shmalloc(sizeof(*mine));
+	assert(mine);
+	assert(mine != before->addr);
+	assert(*mine != SHMALLOC_MARK);
+}
+
 int main(int argc, char *argv[], char *envp[])
 {
 	char **configuration;
@@ -703,6 +749,7 @@ int main(int argc, char *argv[], char *envp[])
 	test_plugin_options();
 	test_extmem();
 	test_vma_pagesize();
+	test_shmalloc_fork();
 
 	i = parse_statement(0, "", configuration);
 	assert(i == 0);
