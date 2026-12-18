@@ -35,6 +35,13 @@
 #define F_SEAL_WRITE  0x0008 /* prevent writes */
 /* Linux 5.1+ */
 #define F_SEAL_FUTURE_WRITE 0x0010 /* prevent future writes while mapped */
+/* Linux 6.3+ */
+#ifndef MFD_NOEXEC_SEAL
+#define MFD_NOEXEC_SEAL 0x0008U
+#endif
+#ifndef F_SEAL_EXEC
+#define F_SEAL_EXEC 0x0020 /* prevent chmod to executable */
+#endif
 
 struct memfd_dump_inode {
 	struct list_head list;
@@ -271,17 +278,27 @@ static int memfd_open_inode_nocache(struct memfd_restore_inode *inode)
 		goto err;
 	}
 	if (ret == 0) {
-		/* Apply saved seals after extmem_wait_ready(). */
-		inode->pending_seals = mie->seals;
+		/*
+		 * Apply saved seals after extmem_wait_ready().
+		 * Mask out F_SEAL_EXEC because F_ADD_SEALS(F_SEAL_EXEC)
+		 * implicitly adds write/grow/shrink seals.
+		 */
+		inode->pending_seals = mie->seals & ~F_SEAL_EXEC;
 		goto set_permissions;
 	}
-	if (mie->seals == F_SEAL_SEAL) {
+	flags = 0;
+	inode->pending_seals = mie->seals;
+
+	if (inode->pending_seals & F_SEAL_EXEC) {
+		flags |= MFD_NOEXEC_SEAL;
+		inode->pending_seals &= ~F_SEAL_EXEC;
+		if (inode->pending_seals)
+			flags |= MFD_ALLOW_SEALING;
+	} else if (inode->pending_seals == F_SEAL_SEAL) {
 		inode->pending_seals = 0;
-		flags = 0;
 	} else {
 		/* Seals are applied later due to F_SEAL_FUTURE_WRITE */
-		inode->pending_seals = mie->seals;
-		flags = MFD_ALLOW_SEALING;
+		flags |= MFD_ALLOW_SEALING;
 	}
 
 	if (mie->has_hugetlb_flag)
