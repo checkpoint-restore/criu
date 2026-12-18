@@ -306,6 +306,7 @@ TST_NOFILE	:=				\
 		memfd06				\
 		shmemfd				\
 		shmemfd-priv			\
+		shmem_offset			\
 		time				\
 		timens_nested			\
 		timens_for_kids			\
