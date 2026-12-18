@@ -859,9 +859,8 @@ err:
 
 static int dump_one_shmem(struct shmem_info *si)
 {
-	int fd, ret = -1;
+	int fd, exit_code = -1;
 	void *addr = MAP_FAILED;
-	unsigned long cur, remaining;
 
 	pr_info("Dumping shared memory %ld\n", si->shmid);
 
@@ -890,28 +889,14 @@ static int dump_one_shmem(struct shmem_info *si)
 			goto errc;
 		}
 
-		if (lseek(fd, si->start, SEEK_SET) < 0) {
-			pr_perror("Can't seek virtual memory");
+		if (pread_full(fd, addr, si->size, si->start))
 			goto errc;
-		}
-
-		cur = 0;
-		remaining = si->size;
-		do {
-			ret = read(fd, addr + cur, remaining);
-			if (ret <= 0) {
-				pr_perror("Can't read virtual memory");
-				goto errc;
-			}
-			remaining -= ret;
-			cur += ret;
-		} while (remaining > 0);
 
 		close(fd);
 		fd = -1;
 	}
 
-	ret = do_dump_one_shmem(fd, addr, si);
+	exit_code = do_dump_one_shmem(fd, addr, si);
 
 errc:
 	if (addr != MAP_FAILED)
@@ -919,7 +904,7 @@ errc:
 	if (fd >= 0)
 		close(fd);
 err:
-	return ret;
+	return exit_code;
 }
 
 int dump_one_memfd_shmem(int fd, unsigned long shmid, unsigned long size)
