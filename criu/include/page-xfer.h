@@ -58,6 +58,7 @@ struct page_xfer {
 	};
 
 	struct page_read *parent;
+	int parent_index; /* Check restore coverage independently of writes. */
 
 	/*
 	 * Pending pagemap entry for compressed writes.
