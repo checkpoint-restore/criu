@@ -29,6 +29,7 @@ message ip_opts_entry {
 	optional bool			checksum	= 12;
 	optional bool			recverr		= 13;
 	optional bool			ipv6_recverr	= 14;
+	optional bool			recvhoplimit	= 15;
 }
 
 message inet_sk_entry {
