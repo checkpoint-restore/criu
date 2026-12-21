@@ -921,8 +921,9 @@ static int dump_task_thread(struct parasite_ctl *parasite_ctl, const struct pstr
 	}
 	pstree_insert_pid(tid);
 
+	// SELinux sockcreate (/proc/<tid>/attr/sockcreate) is per-thread
 	core->thread_core->creds->lsm_profile = dmpi(item)->thread_lsms[id]->profile;
-	core->thread_core->creds->lsm_sockcreate = dmpi(item)->thread_lsms[0]->sockcreate;
+	core->thread_core->creds->lsm_sockcreate = dmpi(item)->thread_lsms[id]->sockcreate;
 
 	img = open_image(CR_FD_CORE, O_DUMP, tid->ns[0].virt);
 	if (!img)
