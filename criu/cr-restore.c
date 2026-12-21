@@ -3613,6 +3613,7 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 	creds_pos_next = creds_pos;
 	siginfo_n = task_args->siginfo_n;
 	arch_rsti_init(current);
+	task_args->tsc_sigsegv = false;
 	for (i = 0; i < current->nr_threads; i++) {
 		CoreEntry *tcore;
 		struct rt_sigframe *sigframe;
@@ -3684,6 +3685,22 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 		if (tcore->thread_core->pdeath_sig > _KNSIG) {
 			pr_err("Pdeath signal is too big\n");
 			goto err;
+		}
+
+		if (tcore->thread_core->has_tsc_mode && tcore->thread_core->tsc_mode != PR_TSC_ENABLE) {
+			int mode;
+
+			if (tcore->thread_core->tsc_mode != PR_TSC_SIGSEGV) {
+				pr_err("Unknown TSC mode %u\n", tcore->thread_core->tsc_mode);
+				goto err;
+			}
+			if (prctl(PR_GET_TSC, (unsigned long)&mode, 0, 0, 0)) {
+				pr_perror("PR_SET_TSC isn't supported here, can't restore the TSC mode");
+				goto err;
+			}
+			thread_args[i].has_tsc_mode = true;
+			thread_args[i].tsc_mode = tcore->thread_core->tsc_mode;
+			task_args->tsc_sigsegv = true;
 		}
 
 		if (tcore->thread_core->has_timerslack_ns) {

@@ -104,4 +104,11 @@ struct prctl_mm_map {
 # define PR_TIMER_CREATE_RESTORE_IDS_GET        2
 #endif
 
+#ifndef PR_GET_TSC
+#define PR_GET_TSC     25
+#define PR_SET_TSC     26
+#define PR_TSC_ENABLE  1
+#define PR_TSC_SIGSEGV 2
+#endif
+
 #endif /* __CR_PRCTL_H__ */
