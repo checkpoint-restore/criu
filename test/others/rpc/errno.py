@@ -4,6 +4,7 @@
 import errno
 import fcntl
 import os
+import platform
 import signal
 import socket
 import subprocess
@@ -240,6 +241,37 @@ class test:
 
         print('Success')
 
+    def wait_pid(self):
+        print('Try to wait for a process which is not a child of criu')
+
+        req = rpc.criu_req()
+        req.type = rpc.WAIT_PID
+        req.pid = 1
+
+        self.send_req(req)
+        resp = self.recv_resp()
+
+        self.check_resp(resp, rpc.WAIT_PID, errno.ECHILD)
+
+        print('Success')
+
+    def cpuinfo_unsupported(self):
+        # Only these arches don't support cpuinfo
+        if not platform.machine().startswith(('arm', 'aarch64', 'riscv')):
+            return
+
+        print('Try to check cpuinfo where it is not supported')
+
+        req = self.get_base_req()
+        req.type = rpc.CPUINFO_CHECK
+
+        self.send_req(req)
+        resp = self.recv_resp()
+
+        self.check_resp(resp, rpc.CPUINFO_CHECK, errno.ENOTSUP)
+
+        print('Success')
+
     def run(self):
         self.no_process()
         self.process_exists()
@@ -250,6 +282,8 @@ class test:
         self.swrk_first_err()
         self.bad_keep_open()
         self.bad_ps_port()
+        self.wait_pid()
+        self.cpuinfo_unsupported()
 
 
 t = test()
