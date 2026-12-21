@@ -2095,7 +2095,9 @@ static int decode_page_pipe(struct page_read *pr, struct page_pipe *pp)
 		return -1;
 	}
 
-	pr->reset(pr);
+	ret = pr->reset(pr);
+	if (ret)
+		goto err;
 	list_for_each_entry(ppb, &pp->bufs, l) {
 		for (i = 0; i < ppb->nr_segs; i++) {
 			struct iovec iov = ppb->iov[i];
@@ -2172,7 +2174,8 @@ static int fill_page_pipe(struct page_read *pr, struct page_pipe *pp)
 	unsigned long i;
 	int ret;
 
-	pr->reset(pr);
+	if (pr->reset(pr))
+		return -1;
 
 	while (pr->advance(pr)) {
 		unsigned long vaddr = pr->pe->vaddr;
