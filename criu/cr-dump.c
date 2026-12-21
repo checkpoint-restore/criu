@@ -1790,6 +1790,17 @@ int cr_pre_dump_tasks(pid_t pid)
 	int ret = -1;
 
 	/*
+	 * Pre-dump forces memory tracking below, after check_options() has
+	 * already rejected --track-mem on kernels without soft-dirty. Fail
+	 * here, before any task is seized, instead of hitting the BUG_ON() in
+	 * task_reset_dirty_track() with the parasite already injected.
+	 */
+	if (!kdat.has_dirty_track) {
+		pr_err("Pre-dump needs memory tracking, which is not available on this kernel.\n");
+		return -1;
+	}
+
+	/*
 	 * We might need a lot of pipes to fetch huge number of pages to dump.
 	 */
 	rlimit_unlimit_nofile();
