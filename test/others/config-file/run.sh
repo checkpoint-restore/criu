@@ -140,11 +140,24 @@ expect_bad_arg --ps-socket 1x
 expect_bad_arg --ps-socket -1
 expect_bad_arg --status-fd 3x
 expect_bad_arg --status-fd -1
+expect_bad_arg --ghost-limit ""
+expect_bad_arg --ghost-limit abc
+expect_bad_arg --ghost-limit -1
+expect_bad_arg --ghost-limit 10k
+expect_bad_arg --ghost-limit 10MB
+expect_bad_arg --ghost-limit 1K2M
+expect_bad_arg --ghost-limit 18446744073709551616
+expect_bad_arg --ghost-limit 17592186044416G
 expect_good_arg -t 1
 expect_good_arg -v4
 expect_good_arg --close 99
 expect_good_arg --port 20000
 expect_good_arg --timeout 5
+expect_good_arg --ghost-limit 0
+expect_good_arg --ghost-limit 4096
+expect_good_arg --ghost-limit 10K
+expect_good_arg --ghost-limit 1M
+expect_good_arg --ghost-limit 1G
 
 # A property list must not end after a ','. criu parses --cgroup-props
 # before it looks for the task, so a PID above pid_max is enough here.
