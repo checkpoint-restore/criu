@@ -511,6 +511,9 @@ static int setup_opts_from_req(int sk, CriuOpts *req)
 	if (req->has_skip_file_rwx_check)
 		opts.skip_file_rwx_check = req->skip_file_rwx_check;
 
+	if (req->has_shmem_fill_pwrite)
+		opts.shmem_fill_pwrite = req->shmem_fill_pwrite;
+
 	if (req->has_file_locks)
 		opts.handle_file_locks = req->file_locks;
 
