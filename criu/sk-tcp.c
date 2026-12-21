@@ -232,12 +232,14 @@ int dump_tcp_opts(int fd, TcpOptsEntry *toe)
 	ret |= dump_opt(fd, SOL_TCP, TCP_KEEPCNT, &toe->keepcnt);
 	ret |= dump_opt(fd, SOL_TCP, TCP_KEEPIDLE, &toe->keepidle);
 	ret |= dump_opt(fd, SOL_TCP, TCP_KEEPINTVL, &toe->keepintvl);
+	ret |= dump_opt(fd, SOL_TCP, TCP_USER_TIMEOUT, &toe->user_timeout);
 
 	toe->has_nodelay = !!toe->nodelay;
 	toe->has_cork = !!toe->cork;
 	toe->has_keepcnt = !!toe->keepcnt;
 	toe->has_keepidle = !!toe->keepidle;
 	toe->has_keepintvl = !!toe->keepintvl;
+	toe->has_user_timeout = !!toe->user_timeout;
 
 	return ret;
 }
@@ -451,6 +453,15 @@ int restore_tcp_opts(int sk, TcpOptsEntry *toe)
 		ret |= restore_opt(sk, SOL_TCP, TCP_KEEPIDLE, &toe->keepidle);
 	if (toe->has_keepintvl)
 		ret |= restore_opt(sk, SOL_TCP, TCP_KEEPINTVL, &toe->keepintvl);
+	if (toe->has_user_timeout) {
+		/*
+		 * Kernels that keep the timeout in jiffies can report a
+		 * value rounded up past INT_MAX, which setsockopt rejects.
+		 */
+		int user_timeout = min_t(uint32_t, toe->user_timeout, INT_MAX);
+
+		ret |= restore_opt(sk, SOL_TCP, TCP_USER_TIMEOUT, &user_timeout);
+	}
 
 	return ret;
 }
