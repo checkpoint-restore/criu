@@ -209,6 +209,12 @@ struct cr_options {
 	int network_lock_method;
 	int skip_file_rwx_check;
 	int allow_uprobes;
+	/*
+	 * Fill memfd and shared anonymous memory in the async restore daemon
+	 * with pread() into a buffer and pwrite() into the file, instead of
+	 * reading into a MAP_SHARED mapping of it.
+	 */
+	int shmem_fill_pwrite;
 
 	/*
 	 * When we scheduler for removal some functionality we first
