@@ -28,16 +28,15 @@ extern char *riscv_vdso_lookup, *riscv_vdso_lookup_end;
 static inline void invalidate_caches(void)
 {
 	// We're supposed to use the VDSO as the officially sanctioned ABI. But oh well.
-	int ret;
 	__smp_mb();
 	asm volatile("li a0, 0\n"
 		     "li a1, 0\n"
 		     "li a2, 1\n"   /* SYS_RISCV_FLUSH_ICACHE_ALL */
 		     "li a7, 259\n" /* __NR_arch_specific_syscall */
 		     "ecall\n"
-		     : "=r"(ret)
 		     :
-		     : "a7");
+		     :
+		     : "a0", "a1", "a2", "a7", "memory");
 }
 
 static inline size_t vdso_trampoline_size(void)
