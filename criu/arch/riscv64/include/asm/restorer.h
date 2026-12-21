@@ -18,7 +18,7 @@
 #define RUN_CLONE_RESTORE_FN(ret, clone_flags, new_sp, parent_tid,		\
 			     thread_args, clone_restore_fn)			\
 	asm volatile(								\
-			"clone_emul:					\n"	\
+			"1:						\n"	\
 			"ld a1, %2					\n"	\
 			"andi a1, a1, ~15				\n"	\
 			"addi a1, a1, -16				\n"	\
@@ -30,17 +30,17 @@
 			"li a7, "__stringify(__NR_clone)"		\n"	\
 			"ecall						\n"	\
 										\
-			"beqz a0, thread_run				\n"	\
+			"beqz a0, 2f					\n"	\
 										\
 			"mv %0, a0					\n"	\
-			"j   clone_end					\n"	\
+			"j   3f						\n"	\
 										\
-			"thread_run:					\n"	\
+			"2:						\n"	\
 			"ld a1, 0(sp)					\n"	\
 			"ld a0, 8(sp)					\n"	\
 			"jr  a1						\n"	\
 										\
-			"clone_end:					\n"	\
+			"3:						\n"	\
 			: "=r"(ret)						\
 			: "r"(clone_flags),					\
 			  "m"(new_sp),						\
@@ -77,7 +77,7 @@
 	 * Based on the glibc clone() wrapper at
 	 * sysdeps/unix/sysv/linux/riscv/clone.S.
 	 */									\
-			"clone3_emul:					\n"	\
+			"1:						\n"	\
 	/*
 	 * Based on the glibc clone() wrapper, which uses x10 and x11
 	 * to save the arguments for the child process, this does the same.
@@ -92,18 +92,18 @@
 	/* Do the syscall */							\
 			"ecall						\n"	\
 										\
-			"beqz a0, clone3_thread_run			\n"	\
+			"beqz a0, 2f					\n"	\
 										\
 			"mv %0, a0					\n"	\
-			"j   clone3_end					\n"	\
+			"j   3f						\n"	\
 										\
-			"clone3_thread_run:				\n"	\
+			"2:						\n"	\
 	/* Move args to a0 */							\
 			"mv a0, t1					\n"	\
 	/* Jump to clone_restore_fn */						\
 			"jr  t0						\n"	\
 										\
-			"clone3_end:					\n"	\
+			"3:						\n"	\
 			: "=r"(ret)						\
 			: "r"(&clone_args),					\
 			  "r"(size),						\
