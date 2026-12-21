@@ -78,7 +78,7 @@ static inline void futex_set(futex_t *f, uint32_t v)
 /* Set futex @f to @v and wake up all waiters */
 static inline void futex_set_and_wake(futex_t *f, uint32_t v)
 {
-	atomic_set(&f->raw, (int)v);
+	__atomic_store_n(&f->raw.counter, (int)v, __ATOMIC_RELEASE);
 	LOCK_BUG_ON(sys_futex((uint32_t *)&f->raw.counter, FUTEX_WAKE, INT_MAX, NULL, NULL, 0) < 0);
 }
 
@@ -171,7 +171,7 @@ static inline bool mutex_trylock(mutex_t *m)
 static inline void mutex_unlock(mutex_t *m)
 {
 	uint32_t c = 0;
-	atomic_set(&m->raw, (int)c);
+	__atomic_store_n(&m->raw.counter, (int)c, __ATOMIC_RELEASE);
 	LOCK_BUG_ON(sys_futex((uint32_t *)&m->raw.counter, FUTEX_WAKE, 1, NULL, NULL, 0) < 0);
 }
 
