@@ -3422,7 +3422,7 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 		__restore_switch_stage(CR_STATE_RESTORE);
 	} else {
 		if (restore_finish_stage(task_entries, CR_STATE_PRE_RESTORER) < 0)
-			goto err;
+			goto err_nv;
 	}
 
 	/*
