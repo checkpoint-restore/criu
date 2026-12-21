@@ -27,6 +27,12 @@ struct sk_opt {
 #define IP_CHECKSUM 23
 #endif
 
+#ifdef ZDTM_VAL_ZERO
+#define PMTUDISC_VAL IP_PMTUDISC_DONT
+#else
+#define PMTUDISC_VAL IP_PMTUDISC_DO
+#endif
+
 struct sk_opt sk_opts_v4[] = {
 	{ SOL_IP, IP_FREEBIND, IP_OPT_VAL },
 	{ SOL_IP, IP_PKTINFO, IP_OPT_VAL },
@@ -35,6 +41,7 @@ struct sk_opt sk_opts_v4[] = {
 	{ SOL_IP, IP_RECVTOS, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVTTL, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVERR, IP_OPT_VAL },
+	{ SOL_IP, IP_MTU_DISCOVER, PMTUDISC_VAL },
 	{ SOL_IP, IP_CHECKSUM, IP_OPT_VAL },
 };
 
@@ -52,9 +59,12 @@ struct sk_opt sk_opts_v6[] = {
 	 */
 	{ SOL_IPV6, IPV6_RECVTCLASS, !IP_OPT_VAL },
 	{ SOL_IPV6, IPV6_RECVERR, IP_OPT_VAL },
+	{ SOL_IPV6, IPV6_MTU_DISCOVER, PMTUDISC_VAL },
+	{ SOL_IPV6, IPV6_DONTFRAG, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVTOS, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVTTL, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVERR, !IP_OPT_VAL },
+	{ SOL_IP, IP_MTU_DISCOVER, PMTUDISC_VAL },
 	{ SOL_IP, IP_CHECKSUM, IP_OPT_VAL },
 };
 
