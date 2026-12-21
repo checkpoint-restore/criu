@@ -2023,12 +2023,16 @@ static void reset_pagemap(struct page_read *pr)
 		reset_pagemap(pr->parent);
 }
 
+#define CR_MAX_PARENT_DEPTH 32
+
+static int open_page_read_at_depth(int dfd, unsigned long img_id, struct page_read *pr, int pr_flags, unsigned int depth);
+
 /*
  * Open one optional parent reader. Until the final assignment to pr->parent,
  * this function owns both the parent-directory fd and the allocated reader;
  * each failure label releases exactly the resources acquired above it.
  */
-static int try_open_parent(int dfd, unsigned long id, struct page_read *pr, int pr_flags)
+static int try_open_parent(int dfd, unsigned long id, struct page_read *pr, int pr_flags, unsigned int depth)
 {
 	int pfd, ret;
 	struct page_read *parent = NULL;
@@ -2038,12 +2042,17 @@ static int try_open_parent(int dfd, unsigned long id, struct page_read *pr, int 
 	if (pfd < 0)
 		goto out;
 
+	if (depth >= CR_MAX_PARENT_DEPTH) {
+		pr_err("Parent image chain too deep (possible cycle)\n");
+		goto err_cl;
+	}
+
 	parent = xmalloc(sizeof(*parent));
 	if (!parent)
 		goto err_cl;
 
 	/* The streamer serves one snapshot, so parents come from disk */
-	ret = open_page_read_at(pfd, id, parent, pr_flags | PR_FORCE_LOCAL);
+	ret = open_page_read_at_depth(pfd, id, parent, pr_flags | PR_FORCE_LOCAL, depth + 1);
 	if (ret < 0)
 		goto err_free;
 
@@ -2609,7 +2618,7 @@ int probe_pages_o_direct(int fd)
 	return 0;
 }
 
-int open_page_read_at(int dfd, unsigned long img_id, struct page_read *pr, int pr_flags)
+static int open_page_read_at_depth(int dfd, unsigned long img_id, struct page_read *pr, int pr_flags, unsigned int depth)
 {
 	int flags, i_typ;
 	/* Shared across asyncd fill-daemon workers, which open page-reads concurrently. */
@@ -2670,7 +2679,7 @@ int open_page_read_at(int dfd, unsigned long img_id, struct page_read *pr, int p
 		return 0;
 	}
 
-	if (try_open_parent(dfd, img_id, pr, pr_flags)) {
+	if (try_open_parent(dfd, img_id, pr, pr_flags, depth)) {
 		close_image(pr->pmi);
 		return -1;
 	}
@@ -2762,6 +2771,11 @@ int open_page_read_at(int dfd, unsigned long img_id, struct page_read *pr, int p
 	pr_debug("Opened %s page read %u (parent %u)\n", src, pr->id, pr->parent ? pr->parent->id : 0);
 
 	return 1;
+}
+
+int open_page_read_at(int dfd, unsigned long img_id, struct page_read *pr, int pr_flags)
+{
+	return open_page_read_at_depth(dfd, img_id, pr, pr_flags, 0);
 }
 
 int open_page_read(unsigned long img_id, struct page_read *pr, int pr_flags)
