@@ -1090,7 +1090,7 @@ static int resolve_shared_mounts(struct mount_info *info)
 			}
 
 			pr_err("Mount %d %s (master_id: %d shared_id: %d) "
-			       "has unreachable sharing. Try --enable-external-masters.\n",
+			       "has unreachable sharing. Try --external mnt[]:m.\n",
 			       m->mnt_id, m->ns_mountpoint, m->master_id, m->shared_id);
 			return -1;
 		}
