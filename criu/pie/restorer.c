@@ -258,14 +258,21 @@ static int restore_creds(struct thread_creds_args *args, int procfd, int lsm_typ
 	/*
 	 * First -- set the SECURE_NO_SETUID_FIXUP bit not to
 	 * lose caps bits when changing xids.
+	 *
+	 * A non-root criu (--unprivileged) needs it as well when the
+	 * task is root in its user namespace and has CAP_SETPCAP there:
+	 * without it the setresuid() below drops CAP_SETGID before the
+	 * setresgid() that needs it. Only a root criu must succeed here;
+	 * a non-root one logs the failure and goes on as before.
 	 */
 
-	if (!uid) {
-		ret = sys_prctl(PR_SET_SECUREBITS, 1 << SECURE_NO_SETUID_FIXUP, 0, 0, 0);
-		if (ret) {
+	ret = sys_prctl(PR_SET_SECUREBITS, 1 << SECURE_NO_SETUID_FIXUP, 0, 0, 0);
+	if (ret) {
+		if (!uid) {
 			pr_err("Unable to set SECURE_NO_SETUID_FIXUP: %d\n", ret);
 			return -1;
 		}
+		pr_warn("Unable to set SECURE_NO_SETUID_FIXUP: %d, capabilities may be lost when changing xids\n", ret);
 	}
 
 	/*
