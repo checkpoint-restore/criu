@@ -1616,8 +1616,10 @@ static int verify_info(TtyInfoEntry *tie, struct tty_driver *driver)
 	if (verify_termios(tie->id, tie->termios_locked) || verify_termios(tie->id, tie->termios))
 		return -1;
 
-	if (tie->termios && tie->id > (MAX_TTYS << 1))
+	if (tie->termios && tie->id >= (MAX_TTYS << 1)) {
+		pr_err("Corrupted tty id %#x\n", tie->id);
 		return -1;
+	}
 
 	return 0;
 }
