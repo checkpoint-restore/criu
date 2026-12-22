@@ -1,6 +1,7 @@
 #ifndef __CR_MOUNT_H__
 #define __CR_MOUNT_H__
 
+#include <stdbool.h>
 #include <sys/types.h>
 
 #include "common/list.h"
@@ -42,6 +43,7 @@ struct ns_id;
 
 struct rst_mount_info {
 	int remounted_rw;
+	bool atime_dropped;
 };
 
 struct mount_info {
@@ -224,5 +226,12 @@ extern int print_ns_root(struct ns_id *ns, int remap_id, char *buf, int bs);
 
 extern struct mount_info *root_yard_mp;
 extern char *mnt_roots;
+#ifndef MS_STRICTATIME
+#define MS_STRICTATIME (1 << 24)
+#endif
+#define MS_MNT_ATIME_FLAGS (MS_NOATIME | MS_NODIRATIME | MS_RELATIME | MS_STRICTATIME)
+extern int remount_root_flags(const char *target, unsigned long mflags, bool *atime_dropped);
+extern int remount_mnt_flags(struct mount_info *mi, const char *target, unsigned long mflags);
+extern int remount_bind_mount(struct mount_info *mi, const char *target);
 
 #endif /* __CR_MOUNT_H__ */
