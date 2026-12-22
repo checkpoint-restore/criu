@@ -2718,6 +2718,23 @@ __visible long __export_restore_task(struct task_restore_args *args)
 		goto core_restore_end;
 
 	/*
+	 * Sealing has to come last: a sealed VMA can't be remapped,
+	 * mprotect()-ed or madvise()-d any more.
+	 */
+	for (i = 0; i < args->vmas_n; i++) {
+		vma_entry = args->vmas + i;
+		if (!vma_entry_is(vma_entry, VMA_AREA_SEALED))
+			continue;
+
+		ret = sys_mseal(vma_entry->start, vma_entry_len(vma_entry), 0);
+		if (ret) {
+			pr_err("mseal(%" PRIx64 ", %" PRIu64 ") failed with %ld\n", vma_entry->start,
+			       vma_entry_len(vma_entry), ret);
+			goto core_restore_end;
+		}
+	}
+
+	/*
 	 * Tune up the task fields.
 	 */
 	ret = sys_prctl_safe(PR_SET_NAME, (long)args->comm, 0, 0);
