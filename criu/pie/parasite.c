@@ -208,6 +208,9 @@ static int dump_thread_common(struct parasite_dump_thread *ti)
 		ti->timerslack_ns = (unsigned long)slack;
 	}
 
+	/* Fails with -EINVAL where the tagged address ABI isn't supported */
+	ti->tagged_addr_ctrl = sys_prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+
 	ret = sys_prctl(PR_GET_NAME, (unsigned long)&ti->comm, 0, 0, 0);
 	if (ret) {
 		pr_err("Unable to get the thread name: %d\n", ret);

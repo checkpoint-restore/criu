@@ -117,6 +117,8 @@ struct thread_restore_args {
 	int pdeath_sig;
 	bool has_timerslack_ns;
 	unsigned long timerslack_ns;
+	bool has_tagged_addr_ctrl;
+	unsigned long tagged_addr_ctrl;
 	bool has_personality;
 	u32 personality;
 
