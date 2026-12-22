@@ -49,7 +49,7 @@ static int collect_one_packet(void *obj, ProtobufCMessage *msg, struct cr_img *i
 
 	pkt->entry = pb_msg(msg, SkPacketEntry);
 	pkt->scm = NULL;
-	pkt->data = xmalloc(pkt->entry->length);
+	pkt->data = xmalloc(pkt->entry->length ? pkt->entry->length : 1);
 	if (pkt->data == NULL)
 		return -1;
 
@@ -419,7 +419,7 @@ static int dump_sk_queue_packet(int sock_fd, int sock_id, void *data, int size, 
 	pe.id_for = sock_id;
 
 	ret = pe.length = recvmsg(sock_fd, &msg, MSG_DONTWAIT | MSG_PEEK);
-	if (!ret) {
+	if (!ret && !(flags & SK_QUEUE_DGRAM)) {
 		/*
 		 * It means, that peer has performed an
 		 * orderly shutdown, so we're done.
@@ -433,6 +433,11 @@ static int dump_sk_queue_packet(int sock_fd, int sock_id, void *data, int size, 
 		return -1;
 	}
 
+	/*
+	 * SOCK_DGRAM has no EOF: a zero return means a queued zero-length
+	 * datagram, so it is saved like any other packet. The kernel
+	 * marks it peeked and the next recvmsg() moves past it.
+	 */
 	if (msg.msg_flags & MSG_TRUNC) {
 		/*
 		 * DGRAM truncated. This should not happen. But we have
@@ -475,6 +480,7 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 {
 	int ret, size, orig_peek_off;
 	int exit_code = -1;
+	int nr_dumped = 0;
 	void *data;
 	socklen_t tmp;
 
@@ -524,7 +530,11 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 			break;
 		else if (ret == -1)
 			goto err_set_sock;
+		nr_dumped++;
 	}
+	if (!nr_dumped && (flags & SK_QUEUE_DGRAM))
+		pr_warn("Empty dgram queue on socket %#x; peeked zero-length datagrams may have been skipped\n",
+			sock_id);
 	exit_code = 0;
 
 err_set_sock:
