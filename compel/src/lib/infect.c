@@ -968,8 +968,12 @@ static int compel_map_exchange(struct parasite_ctl *ctl, unsigned long size)
 	if (ret == 1) {
 		pr_info("MemFD parasite doesn't work, goto legacy mmap\n");
 		ret = parasite_mmap_exchange(ctl, size, remote_prot);
-		if (ret)
-			return ret;
+	}
+	if (ret) {
+		if (!ctl->pblob.hdr.data_off)
+			pr_err("The parasite has no separate .data, so it needs an RWX mapping, "
+			       "which tasks with MDWE refuse\n");
+		return ret;
 	}
 
 	if (!ctl->pblob.hdr.data_off)
