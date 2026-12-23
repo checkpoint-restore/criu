@@ -659,6 +659,22 @@ static int restore_robust_futex(struct thread_restore_args *args)
 	return ret;
 }
 
+/*
+ * Setting it needs CAP_SYS_RESOURCE, so this runs before the creds are
+ * restored. Clones inherit it, so the leader sets it after its threads.
+ */
+static void restore_io_flusher(struct thread_restore_args *args)
+{
+	int ret;
+
+	if (!args->io_flusher)
+		return;
+
+	ret = sys_prctl(PR_SET_IO_FLUSHER, 1, 0, 0, 0);
+	if (ret)
+		pr_warn("Unable to set PR_SET_IO_FLUSHER: %d\n", ret);
+}
+
 static int restore_thread_common(struct thread_restore_args *args)
 {
 	sys_set_tid_address((int *)decode_pointer(args->clear_tid_addr));
@@ -860,6 +876,8 @@ __visible long __export_restore_thread(struct thread_restore_args *args)
 
 	if (restore_thread_common(args))
 		goto core_restore_end;
+
+	restore_io_flusher(args);
 
 	ret = sys_prctl(PR_SET_NAME, (unsigned long)&args->comm, 0, 0, 0);
 	if (ret) {
@@ -2903,6 +2921,8 @@ __visible long __export_restore_task(struct task_restore_args *args)
 		if (fd >= 0)
 			sys_close(fd);
 	}
+
+	restore_io_flusher(args->t);
 
 	restore_rlims(args);
 
