@@ -81,7 +81,7 @@ char *__task_comm_info(pid_t pid)
 	return task_comm_info(pid, comm, sizeof(comm));
 }
 
-#define NR_ATTEMPTS 5
+#define MAX_COLLECT_RETRIES 5
 
 static const char frozen[] = "FROZEN";
 static const char freezing[] = "FREEZING";
@@ -980,23 +980,23 @@ err:
 
 static int collect_loop(struct pstree_item *item, int (*collect)(struct pstree_item *))
 {
-	int attempts = NR_ATTEMPTS, nr_inprogress = 1;
+	int attempts = 0, nr_inprogress = 1;
+	int max_retries = MAX_COLLECT_RETRIES;
 
 	if (opts.freeze_cgroup && !compel_interrupt_only_mode)
-		attempts = 1;
+		max_retries = 1;
 
 	/*
 	 * While we scan the proc and seize the children/threads
 	 * new ones can appear (with clone(CLONE_PARENT) or with
 	 * pthread_create). Thus, after one go, we need to repeat
-	 * the scan-and-freeze again collecting new arrivals. As
-	 * new guys may appear again we do NR_ATTEMPTS passes and
-	 * fail to seize the item if new tasks/threads still
-	 * appear.
+	 * the scan-and-freeze again collecting new arrivals.
+	 * Allow up to max_retries additional scans after the
+	 * initial pass to collect newly created tasks and threads.
 	 */
 
-	while (nr_inprogress > 0 && attempts >= 0) {
-		attempts--;
+	while (nr_inprogress > 0 && attempts <= max_retries) {
+		attempts++;
 		nr_inprogress = collect(item);
 	}
 
