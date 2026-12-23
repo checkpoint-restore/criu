@@ -2376,6 +2376,29 @@ int cleanup_current_inotify_events(struct task_restore_args *task_args)
 }
 
 /*
+ * Mark sysv shmems that were IPC_RMID-ed while attached as such again.
+ * Only the root task gets a list, and it runs after the CR_STATE_RESTORE
+ * stage, when all tasks have attached them in restore_mapping().
+ */
+static int rmid_sysv_shmems(struct task_restore_args *task_args)
+{
+	unsigned int i;
+	long ret;
+
+	for (i = 0; i < task_args->sysv_shm_rmids_n; i++) {
+		int id = task_args->sysv_shm_rmids[i];
+
+		ret = sys_shmctl(id, IPC_RMID, NULL);
+		if (ret) {
+			pr_err("Can't remove sysv shmem %d: %ld\n", id, ret);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+/*
  * Restore membarrier() registrations.
  */
 static int restore_membarrier_registrations(int mask)
@@ -2938,6 +2961,9 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	}
 
 	if (cleanup_current_inotify_events(args))
+		goto core_restore_end;
+
+	if (rmid_sysv_shmems(args))
 		goto core_restore_end;
 
 	if (!args->compatible_mode) {

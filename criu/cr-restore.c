@@ -720,6 +720,9 @@ static int restore_one_alive_task(int pid, CoreEntry *core)
 	if (collect_inotify_fds(ta) < 0)
 		return -1;
 
+	if (current->parent == NULL && collect_sysv_shmem_rmids(&ta->sysv_shm_rmids, &ta->sysv_shm_rmids_n))
+		return -1;
+
 	if (prepare_proc_misc(pid, core->tc, ta))
 		return -1;
 
@@ -3585,6 +3588,7 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 		}
 	}
 	RST_MEM_FIXUP_PPTR(task_args->inotify_fds);
+	RST_MEM_FIXUP_PPTR(task_args->sysv_shm_rmids);
 
 	task_args->compatible_mode = core_is_compat(core);
 	/*

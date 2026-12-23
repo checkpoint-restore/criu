@@ -93,6 +93,7 @@ struct shmem_info {
 		struct {
 			struct list_head att; /* list of shmem_sysv_att-s */
 			int want_write;
+			bool rmid; /* was IPC_RMID-ed while attached */
 		};
 
 		struct { /* For dump */
@@ -239,7 +240,7 @@ static int update_shmem_pmaps(struct shmem_info *si, pmc_t *pmc, VmaEntry *vma)
 	return 0;
 }
 
-int collect_sysv_shmem(unsigned long shmid, unsigned long size)
+int collect_sysv_shmem(unsigned long shmid, unsigned long size, bool rmid)
 {
 	struct shmem_info *si;
 
@@ -255,6 +256,7 @@ int collect_sysv_shmem(unsigned long shmid, unsigned long size)
 	si->pid = SYSVIPC_SHMEM_PID;
 	si->size = size;
 	si->want_write = 0;
+	si->rmid = rmid;
 	INIT_LIST_HEAD(&si->att);
 
 	shmem_hash_add(si);
@@ -292,6 +294,36 @@ int fixup_sysv_shmems(void)
 			if (si->want_write)
 				att->first->prot |= PROT_EXEC;
 		}
+	}
+
+	return 0;
+}
+
+/*
+ * A segment that was IPC_RMID-ed while attached can only be removed
+ * again once every task has attached it, or it is destroyed at once.
+ * Collect these for the root task, which calls IPC_RMID from the
+ * restorer after the CR_STATE_RESTORE stage, when all mappings exist.
+ */
+int collect_sysv_shmem_rmids(int **ids, unsigned int *nr)
+{
+	struct shmem_info *si;
+	int i, *id;
+
+	*ids = (int *)rst_mem_align_cpos(RM_PRIVATE);
+	*nr = 0;
+
+	for_each_shmem(i, si)
+	{
+		if (si->pid != SYSVIPC_SHMEM_PID || !si->rmid)
+			continue;
+
+		id = rst_mem_alloc(sizeof(*id), RM_PRIVATE);
+		if (!id)
+			return -1;
+
+		*id = si->shmid;
+		(*nr)++;
 	}
 
 	return 0;

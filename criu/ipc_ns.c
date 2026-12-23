@@ -855,7 +855,7 @@ static int prepare_ipc_shm_seg(struct cr_img *img, const IpcShmEntry *shm)
 	};
 	struct shmid_ds shmid;
 
-	if (collect_sysv_shmem(shm->desc->id, shm->size))
+	if (collect_sysv_shmem(shm->desc->id, shm->size, shm->desc->mode & SHM_DEST))
 		return -1;
 
 	ret = sysctl_op(req, ARRAY_SIZE(req), CTL_WRITE, CLONE_NEWIPC);
@@ -897,6 +897,12 @@ static int prepare_ipc_shm_seg(struct cr_img *img, const IpcShmEntry *shm)
 	if (ret < 0) {
 		pr_err("Failed to update shm pages\n");
 		return ret;
+	}
+
+	/* SHM_DEST is restored later, see collect_sysv_shmem_rmids() */
+	if ((shm->desc->mode & SHM_LOCKED) && shmctl(id, SHM_LOCK, NULL)) {
+		pr_perror("Failed to lock shm %d", id);
+		return -errno;
 	}
 	return 0;
 }
