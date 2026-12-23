@@ -153,7 +153,9 @@ cgroup_props_errors() {
 }
 
 expect_bad_cgroup_props() {
-	if ! cgroup_props_errors "$1" | grep -q "Expected property name"; then
+	local expected="${2:-Expected property name}"
+
+	if ! cgroup_props_errors "$1" | grep -q "$expected"; then
 		echo "criu did not reject cgroup properties: $1"
 		exit 1
 	fi
@@ -169,6 +171,9 @@ expect_good_cgroup_props() {
 cgp_prefix=$'"cpu":\n - "strategy": "replace"\n - "properties": '
 expect_bad_cgroup_props "${cgp_prefix}[\"cpu.shares\","
 expect_bad_cgroup_props "${cgp_prefix}[\"cpu.shares\", \"cpu.cfs_quota_us"
+expect_bad_cgroup_props "${cgp_prefix}[\"cpu.shares\"" "Expected ']'"
+expect_bad_cgroup_props "${cgp_prefix}[\"cpu.shares\" " "Expected ']'"
+expect_bad_cgroup_props $'"cpu":\n' "Expected ':\\\\n - '"
 expect_good_cgroup_props "${cgp_prefix}[\"cpu.shares\", \"cpu.cfs_quota_us\"]"
 expect_good_cgroup_props "${cgp_prefix}[]"
 exit 0
