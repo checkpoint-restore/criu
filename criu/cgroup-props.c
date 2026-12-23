@@ -156,7 +156,7 @@ static bool eat_symbol(char **stream, size_t *len, char sym, bool skip_ws)
 {
 	char *p = skip_ws ? skip_spaces(stream, len) : (stream ? *stream : NULL);
 
-	if (!p || *p != sym || !*len)
+	if (!p || !*len || *p != sym)
 		return false;
 	(*stream) = p + 1;
 	(*len)--;
@@ -327,7 +327,7 @@ static int cgp_parse_stream(char *stream, size_t len)
 			pr_info("\tProperty \"%s\"\n", p);
 
 			if (!eat_symbol(&stream, &len, ',', true)) {
-				if (stream[0] == ']') {
+				if (len && stream[0] == ']') {
 					stream++, len--;
 					break;
 				}
