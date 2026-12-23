@@ -65,6 +65,7 @@ TST_NOFILE	:=				\
 		inotify_system_nodel		\
 		shm				\
 		shm-mp				\
+		shm-rmid-lock			\
 		ptrace_sig			\
 		pidfd_self			\
 		pidfd_of_thread			\
