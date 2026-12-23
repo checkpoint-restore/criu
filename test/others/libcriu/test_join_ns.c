@@ -20,11 +20,20 @@
 #define CLONE_NEWTIME 0x00000080 /* New time namespace */
 #endif
 
+#ifndef CLONE_NEWCGROUP
+#define CLONE_NEWCGROUP 0x02000000
+#endif
+
 static pid_t child_pid;
 static int pipefd[2];
 
 static int dir_fd;
 static char *criu_bin;
+
+static bool cgroupns_support(void)
+{
+	return access("/proc/self/ns/cgroup", F_OK) == 0;
+}
 
 static bool timens_support(void)
 {
@@ -52,6 +61,9 @@ static void create_child_process(void)
 static void unshare_namespaces(void)
 {
 	int flags = CLONE_NEWIPC | CLONE_NEWUTS;
+
+	if (cgroupns_support())
+		flags |= CLONE_NEWCGROUP;
 	if (unshare(flags)) {
 		perror("Can't unshare namespaces");
 		exit(1);
@@ -183,6 +195,8 @@ static int restore_test(void)
 
 	join_ns("ipc", parent_pid);
 	join_ns("uts", parent_pid);
+	if (cgroupns_support())
+		join_ns("cgroup", parent_pid);
 	if (timens_support())
 		join_ns("time", parent_pid);
 
@@ -201,6 +215,11 @@ static int restore_test(void)
 
 	if (compare_namespace("uts", parent_pid)) {
 		fprintf(stderr, "Error: UTS ns doesn't match\n");
+		exit(1);
+	}
+
+	if (cgroupns_support() && compare_namespace("cgroup", parent_pid)) {
+		fprintf(stderr, "Cgroup namespace doesn't match\n");
 		exit(1);
 	}
 

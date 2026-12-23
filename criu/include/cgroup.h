@@ -6,6 +6,9 @@
 
 #define SYS_FS_CGROUP_PATH "/sys/fs/cgroup"
 
+struct mount_info;
+int cgroup2_mount(struct mount_info *mi, const char *src, const char *fstype, unsigned long mountflags);
+
 struct pstree_item;
 struct parasite_dump_cgroup_args;
 extern u32 root_cg_set;
