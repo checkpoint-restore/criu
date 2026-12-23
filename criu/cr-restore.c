@@ -41,6 +41,7 @@
 #include "util-pie.h"
 #include "criu-log.h"
 #include "restorer.h"
+#include "sched.h"
 #include "sockets.h"
 #include "sk-packet.h"
 #include "common/lock.h"
@@ -2832,6 +2833,8 @@ static int validate_sched_parm(struct rst_sched_param *sp)
 	case SCHED_IDLE:
 	case SCHED_OTHER:
 	case SCHED_BATCH:
+	case SCHED_DEADLINE:
+	case SCHED_EXT:
 		return sp->prio == 0;
 	}
 
@@ -2849,6 +2852,20 @@ static int prep_sched_info(struct rst_sched_param *sp, ThreadCoreEntry *tc)
 	sp->policy = tc->sched_policy;
 	sp->nice = tc->sched_nice;
 	sp->prio = tc->sched_prio;
+
+	if (tc->sched_attr) {
+		SchedAttrEntry *sa = tc->sched_attr;
+
+		sp->flags = sa->flags;
+		sp->runtime = sa->runtime;
+		sp->deadline = sa->deadline;
+		sp->period = sa->period;
+		if (sa->has_util_min && sa->has_util_max) {
+			sp->flags |= SCHED_FLAG_UTIL_CLAMP_MIN | SCHED_FLAG_UTIL_CLAMP_MAX;
+			sp->util_min = sa->util_min;
+			sp->util_max = sa->util_max;
+		}
+	}
 
 	if (!validate_sched_parm(sp)) {
 		pr_err("Inconsistent sched params received (%d.%d.%d)\n", sp->policy, sp->nice, sp->prio);
@@ -3689,6 +3706,11 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 		if (tcore->thread_core->has_timerslack_ns) {
 			thread_args[i].has_timerslack_ns = true;
 			thread_args[i].timerslack_ns = tcore->thread_core->timerslack_ns;
+		}
+
+		if (tcore->thread_core->has_ioprio) {
+			thread_args[i].has_ioprio = true;
+			thread_args[i].ioprio = tcore->thread_core->ioprio;
 		}
 
 		if (tcore->thread_core->has_personality) {
