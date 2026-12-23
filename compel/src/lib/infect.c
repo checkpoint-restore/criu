@@ -965,6 +965,8 @@ static int compel_map_exchange(struct parasite_ctl *ctl, unsigned long size)
 		remote_prot = PROT_READ | PROT_WRITE | PROT_EXEC;
 
 	ret = parasite_memfd_exchange(ctl, size, remote_prot);
+	if (ret < 0)
+		return ret;
 	if (ret == 1) {
 		pr_info("MemFD parasite doesn't work, goto legacy mmap\n");
 		ret = parasite_mmap_exchange(ctl, size, remote_prot);
