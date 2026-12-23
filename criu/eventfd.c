@@ -69,11 +69,14 @@ const struct fdtype_ops eventfd_dump_ops = {
 static int eventfd_open(struct file_desc *d, int *new_fd)
 {
 	struct eventfd_file_info *info;
-	int tmp;
+	int tmp, flags = 0;
 
 	info = container_of(d, struct eventfd_file_info, d);
 
-	tmp = eventfd(info->efe->counter, 0);
+	if (info->efe->has_semaphore && info->efe->semaphore)
+		flags |= EFD_SEMAPHORE;
+
+	tmp = eventfd(info->efe->counter, flags);
 	if (tmp < 0) {
 		pr_perror("Can't create eventfd %#08x", info->efe->id);
 		return -1;
