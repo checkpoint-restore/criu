@@ -71,6 +71,11 @@ endif
 ifeq ($(ARCH),ppc64)
         LDARCH		:= powerpc:common64
         DEFINES		:= -DCONFIG_PPC64 -D__SANE_USERSPACE_TYPES__
+        # -mcpu=power10 enables PC-relative addressing by default. compel
+        # only handles the TOC based relocations and fails on such objects
+        # with "Unexpected local offset value 1".
+        CC_MNO_PCREL	:= $(shell $(CC) -c -x c /dev/null -mno-pcrel -o /dev/null >/dev/null 2>&1 && echo "-mno-pcrel")
+        CFLAGS_PIE	:= $(CC_MNO_PCREL)
 endif
 
 ifeq ($(ARCH),x86)
