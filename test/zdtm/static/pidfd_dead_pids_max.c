@@ -12,15 +12,17 @@
 #include "zdtmtst.h"
 #include "zdtm_pidfd.h"
 
-const char *test_doc = "Check C/R of more dead pidfds than pids.max allows processes\n";
+const char *test_doc = "Check C/R of more dead pidfds and packet senders than pids.max allows processes\n";
 const char *test_author = "Ahmed Elaidy <elaidya225@gmail.com>";
 
 /*
  * Restore forks a process for each dead process a pidfd refers to. These must
- * not all be alive at once, or the fork runs into pids.max of the cgroup.
+ * not all be alive at once, or the fork runs into pids.max of the cgroup. The
+ * same goes for dead processes that sent a packet to a unix socket.
  */
 
 #define NR_PIDFDS 64
+#define NR_SENDERS 64
 #define PIDS_MAX  "32"
 
 char *dirname;
@@ -47,8 +49,92 @@ static void cleanup(void)
 	rmdir(dirname);
 }
 
+/* Each byte in the queue of @sk is from a sender of its own, dead by now. */
+static int queue_from_dead_senders(int sk[2])
+{
+	int i, one = 1;
+
+	/* A stream, as net.unix.max_dgram_qlen limits a dgram queue. */
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sk) < 0)
+		return pr_perror("socketpair");
+
+	if (setsockopt(sk[1], SOL_SOCKET, SO_PASSPIDFD, &one, sizeof(one)) < 0) {
+		if (errno == ENOPROTOOPT) {
+			test_msg("SO_PASSPIDFD is not supported\n");
+			return 0;
+		}
+		return pr_perror("setsockopt SO_PASSPIDFD");
+	}
+
+	for (i = 0; i < NR_SENDERS; i++) {
+		char c = i;
+		int status;
+		pid_t child;
+
+		child = fork();
+		if (child < 0)
+			return pr_perror("fork");
+		if (child == 0)
+			_exit(write(sk[0], &c, 1) == 1 ? i : 255);
+
+		if (waitpid(child, &status, 0) != child)
+			return pr_perror("waitpid");
+		if (!WIFEXITED(status) || WEXITSTATUS(status) != i) {
+			pr_err("Sender %d died with status %#x\n", i, status);
+			return -1;
+		}
+	}
+
+	return NR_SENDERS;
+}
+
+static int check_dead_senders(int sk, int nr)
+{
+	int i;
+
+	for (i = 0; i < nr; i++) {
+		char c, cbuf[CMSG_SPACE(sizeof(int))];
+		struct iovec iov = { .iov_base = &c, .iov_len = 1 };
+		struct msghdr msg = {
+			.msg_iov = &iov,
+			.msg_iovlen = 1,
+			.msg_control = cbuf,
+			.msg_controllen = sizeof(cbuf),
+		};
+		struct cmsghdr *ch;
+		int pidfd, exit_code;
+
+		if (recvmsg(sk, &msg, MSG_DONTWAIT) != 1 || c != i) {
+			fail("no packet of sender %d", i);
+			return -1;
+		}
+
+		ch = CMSG_FIRSTHDR(&msg);
+		if (!ch || ch->cmsg_level != SOL_SOCKET || ch->cmsg_type != SCM_PIDFD) {
+			fail("no SCM_PIDFD of sender %d", i);
+			return -1;
+		}
+
+		/* Up to Linux 6.16 there is no pidfd of a dead sender. */
+		memcpy(&pidfd, CMSG_DATA(ch), sizeof(pidfd));
+		if (pidfd < 0)
+			continue;
+
+		if (zdtm_pidfd_query_exit(pidfd, &exit_code) <= 0 || !WIFEXITED(exit_code) ||
+		    WEXITSTATUS(exit_code) != i) {
+			fail("pidfd of sender %d does not report exit(%d)", i, i);
+			close(pidfd);
+			return -1;
+		}
+		close(pidfd);
+	}
+
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
+	int sk[2], nr_senders;
 	int fds[NR_PIDFDS], i, exit_code, has_exit_info, ret = 1;
 	char path[PATH_MAX], pid[16];
 
@@ -104,6 +190,10 @@ int main(int argc, char **argv)
 		}
 	}
 
+	nr_senders = queue_from_dead_senders(sk);
+	if (nr_senders < 0)
+		goto out;
+
 	has_exit_info = zdtm_pidfd_query_exit(fds[0], &exit_code) > 0;
 
 	test_daemon();
@@ -124,6 +214,9 @@ int main(int argc, char **argv)
 			goto out;
 		}
 	}
+
+	if (check_dead_senders(sk[1], nr_senders))
+		goto out;
 
 	pass();
 	ret = 0;
