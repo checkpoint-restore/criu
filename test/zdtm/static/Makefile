@@ -470,6 +470,7 @@ TST_DIR		=				\
 		cgroup04			\
 		cgroupv2_00			\
 		cgroupv2_01			\
+		pidfd_dead_pids_max		\
 		cgroup_ifpriomap		\
 		cgroup_ignore			\
 		cgroup_stray			\
