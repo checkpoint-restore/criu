@@ -6,6 +6,7 @@
 
 #include "files.h"
 #include "pidfd.pb-c.h"
+#include "pidfs.pb-c.h"
 
 /*
  * PIDFD_GET_INFO came in Linux 6.13, PIDFD_INFO_EXIT in 6.15. The kernel
@@ -37,6 +38,21 @@ struct criu_pidfd_info {
 #ifndef FS_IOC_GETVERSION
 #define FS_IOC_GETVERSION _IOR('v', 1, long)
 #endif
+
+/*
+ * A packet queued by a process that is dead by now is restored by sending it
+ * with the pid of a stand-in process. If all packets of the sender are in one
+ * queue, the task that refills it forks the stand-in for the first of them and
+ * reaps it after the last. Otherwise several tasks can need the stand-in: the
+ * root task forks it before any task restores files and reaps it after all of
+ * them have.
+ */
+struct dead_pidfd;
+extern struct dead_pidfd *dead_sender_add(PidfsAttrEntry *attr, uint32_t queue_id);
+extern pid_t dead_sender_get(struct dead_pidfd *dead);
+extern int dead_sender_put(struct dead_pidfd *dead);
+extern int dead_senders_fork(void);
+extern int dead_senders_reap(void);
 
 extern const struct fdtype_ops pidfd_dump_ops;
 extern struct collect_image_info pidfd_cinfo;

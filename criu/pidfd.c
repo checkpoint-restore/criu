@@ -18,6 +18,7 @@
 #include "common/compiler.h"
 #include "rst-malloc.h"
 #include "rst_info.h"
+#include "util.h"
 #include "fs-magic.h"
 
 #include "compel/plugins/std/syscall-codes.h"
@@ -50,10 +51,19 @@ struct dead_pidfd {
 
 	struct hlist_node hash;
 	struct pidfd_info *list;
+
+	/* Set if a queued packet refers to the process, see dead_sender_add() */
+	uint32_t dump_pid;
+	uint32_t queue_id;
+	unsigned int nr_packets;
+	bool many_queues;
+	pid_t *shared_pid;
+	struct list_head senders;
 };
 
 #define DEAD_PIDFD_HASH_SIZE 32
 static struct hlist_head dead_pidfd_hash[DEAD_PIDFD_HASH_SIZE];
+static LIST_HEAD(dead_senders);
 
 void init_dead_pidfd_hash(void)
 {
@@ -71,6 +81,21 @@ static struct dead_pidfd *lookup_dead_pidfd(uint64_t ino)
 		if (dead->ino == ino) {
 			return dead;
 		}
+	}
+
+	return NULL;
+}
+
+/* Senders without an ino are hashed by the pid they had on the dump host. */
+static struct dead_pidfd *lookup_dead_sender(uint32_t dump_pid)
+{
+	struct dead_pidfd *dead;
+	struct hlist_head *chain;
+
+	chain = &dead_pidfd_hash[dump_pid % DEAD_PIDFD_HASH_SIZE];
+	hlist_for_each_entry(dead, chain, hash) {
+		if (!dead->ino && dead->dump_pid == dump_pid)
+			return dead;
 	}
 
 	return NULL;
@@ -339,6 +364,9 @@ static int create_tmp_process(int status)
 		if (getppid() != parent)
 			_exit(1);
 
+		/* A shared stand-in would keep criu's files open for long. */
+		close_fds(STDERR_FILENO + 1);
+
 		/* Restore blocks all signals but SIGCHLD, so none is lost. */
 		sigemptyset(&set);
 		sigaddset(&set, TMP_PROCESS_DIE);
@@ -408,6 +436,9 @@ static pid_t dead_pidfd_get(struct dead_pidfd *dead)
 {
 	pid_t pid;
 
+	if (dead->shared_pid)
+		return *dead->shared_pid;
+
 	lock_last_pid();
 	pid = create_tmp_process(dead->status);
 	if (pid < 0)
@@ -420,10 +451,126 @@ static int dead_pidfd_put(struct dead_pidfd *dead, pid_t pid)
 {
 	int ret;
 
+	/* Other tasks may still need it, dead_senders_reap() kills it. */
+	if (dead->shared_pid)
+		return 0;
+
 	ret = kill_helper(pid, dead->status);
 	unlock_last_pid();
 
 	return ret;
+}
+
+/* Can several tasks need the stand-in, or one task at unrelated times? */
+static bool dead_sender_is_shared(struct dead_pidfd *dead)
+{
+	return dead->list || dead->many_queues;
+}
+
+struct dead_pidfd *dead_sender_add(PidfsAttrEntry *attr, uint32_t queue_id)
+{
+	struct dead_pidfd *dead = NULL;
+
+	if (attr->has_ino)
+		dead = lookup_dead_pidfd(attr->ino);
+	else if (attr->has_dump_pid)
+		dead = lookup_dead_sender(attr->dump_pid);
+
+	if (!dead) {
+		dead = new_dead_pidfd(attr->has_ino ? attr->ino : 0);
+		if (!dead)
+			return NULL;
+
+		if (!dead->ino && attr->has_dump_pid) {
+			dead->dump_pid = attr->dump_pid;
+			hlist_add_head(&dead->hash, &dead_pidfd_hash[dead->dump_pid % DEAD_PIDFD_HASH_SIZE]);
+		}
+	}
+
+	if (dead_pidfd_set_status(dead, attr))
+		return NULL;
+
+	if (!dead->shared_pid) {
+		dead->shared_pid = shmalloc(sizeof(*dead->shared_pid));
+		if (!dead->shared_pid)
+			return NULL;
+
+		*dead->shared_pid = 0;
+		dead->queue_id = queue_id;
+		list_add_tail(&dead->senders, &dead_senders);
+	}
+
+	dead->nr_packets++;
+	if (dead->queue_id != queue_id)
+		dead->many_queues = true;
+
+	return dead;
+}
+
+/*
+ * The stand-in is gone before CR_STATE_RESTORE, where threads are created, so
+ * the lock covers only the fork.
+ */
+static int fork_dead_sender(struct dead_pidfd *dead)
+{
+	pid_t pid;
+
+	lock_last_pid();
+	pid = create_tmp_process(dead->status);
+	unlock_last_pid();
+	if (pid < 0)
+		return -1;
+
+	*dead->shared_pid = pid;
+	pr_debug("Stand-in %d for dead sender: ino %" PRIu64 " dump pid %u status %#x\n",
+		 pid, dead->ino, dead->dump_pid, dead->status);
+	return 0;
+}
+
+/* Get the pid to send a packet with. Call dead_sender_put() once it is sent. */
+pid_t dead_sender_get(struct dead_pidfd *dead)
+{
+	if (!*dead->shared_pid && fork_dead_sender(dead))
+		return -1;
+
+	return *dead->shared_pid;
+}
+
+/* The last packet is sent: reap the stand-in, unless it is a shared one. */
+int dead_sender_put(struct dead_pidfd *dead)
+{
+	if (dead_sender_is_shared(dead) || --dead->nr_packets)
+		return 0;
+
+	return kill_helper(*dead->shared_pid, dead->status);
+}
+
+/*
+ * All tasks share the pid namespace of the root task, as dump refuses nested
+ * ones (see generate_ns_id()), so each of them can use these pids.
+ */
+int dead_senders_fork(void)
+{
+	struct dead_pidfd *dead;
+
+	list_for_each_entry(dead, &dead_senders, senders) {
+		if (dead_sender_is_shared(dead) && fork_dead_sender(dead))
+			return -1;
+	}
+
+	return 0;
+}
+
+int dead_senders_reap(void)
+{
+	struct dead_pidfd *dead;
+
+	list_for_each_entry(dead, &dead_senders, senders) {
+		if (dead_sender_is_shared(dead) && kill_helper(*dead->shared_pid, dead->status))
+			return -1;
+	}
+
+	return 0;
 }
 
 static int open_one_pidfd(struct file_desc *d, int *new_fd)
