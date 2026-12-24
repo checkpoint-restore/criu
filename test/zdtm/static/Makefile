@@ -81,6 +81,7 @@ TST_NOFILE	:=				\
 		sk-unix-dgram-pidfd-xtask	\
 		sk-unix-dgram-pidfd-reuse	\
 		sk-unix-dgram-cred-stale	\
+		sk-unix-dgram-cred-hidden	\
 		pipe00				\
 		pipe01				\
 		pipe02				\
