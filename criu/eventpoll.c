@@ -164,6 +164,8 @@ int flush_eventpoll_dinfo_queue(void)
 				goto err;
 			}
 
+			tfde->has_closed_tfd = true;
+			tfde->closed_tfd = tfde->tfd;
 			tfde->tfd = elem->idx;
 		}
 
@@ -410,15 +412,38 @@ static int epoll_not_ready_tfd(EventpollTfdEntry *tdefe)
 	return 0;
 }
 
+static int epoll_add_closed_tfd(int fd, EventpollTfdEntry *tdefe, struct epoll_event *event)
+{
+	int tmp = tdefe->closed_tfd, ret;
+
+	/* If the original number is busy, use the next one which isn't in epoll */
+	do {
+		tmp = fcntl(tdefe->tfd, F_DUPFD, tmp);
+		if (tmp < 0)
+			return -1;
+
+		ret = epoll_ctl(fd, EPOLL_CTL_ADD, tmp, event);
+		close(tmp);
+		tmp++;
+	} while (ret && errno == EEXIST);
+
+	return ret;
+}
+
 static int eventpoll_retore_tfd(int fd, int id, EventpollTfdEntry *tdefe)
 {
 	struct epoll_event event;
+	int ret;
 
 	pr_info_eventpoll_tfd("Restore ", id, tdefe);
 
 	event.events = tdefe->events;
 	event.data.u64 = tdefe->data;
-	if (epoll_ctl(fd, EPOLL_CTL_ADD, tdefe->tfd, &event)) {
+	if (tdefe->has_closed_tfd)
+		ret = epoll_add_closed_tfd(fd, tdefe, &event);
+	else
+		ret = epoll_ctl(fd, EPOLL_CTL_ADD, tdefe->tfd, &event);
+	if (ret) {
 		pr_perror("Can't add event on %#08x", id);
 		return -1;
 	}
