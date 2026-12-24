@@ -767,7 +767,6 @@ int dump_task_ns_ids(struct pstree_item *item)
 }
 
 static UsernsEntry userns_entry = USERNS_ENTRY__INIT;
-#define INVALID_ID (~0U)
 
 static unsigned int userns_id(unsigned int id, UidGidExtent **map, int n)
 {

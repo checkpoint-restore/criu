@@ -199,6 +199,18 @@ int sk_queue_post_actions(void)
 			struct pstree_item *item, *found = NULL;
 			SkUcredEntry *ue = pkt->entry->ucred;
 
+			if (pkt->entry->creds_hidden && (ue->uid == INVALID_ID || ue->gid == INVALID_ID)) {
+				/*
+				 * Restore can't send ids that have no mapping
+				 * in the user namespace. Nobody asked for the
+				 * creds, so keep the packet without them.
+				 */
+				pr_debug("ucred: No mapping for the sender's ids on id_for %x\n",
+					 pkt->entry->id_for);
+				pkt->pidfd_stale = false;
+				ue->pid = 0;
+			}
+
 			if (ue->pid != 0 && !pkt->pidfd_stale) {
 				/*
 				 * A stale sender has been reaped: pidfs_exit()
@@ -229,6 +241,11 @@ int sk_queue_post_actions(void)
 					 ue->pid, pkt->entry->id_for);
 				pkt->entry->dead_pid = pkt->dead_pid;
 				ue->pid = 0;
+			} else if (ue->pid != 0 && pkt->entry->creds_hidden) {
+				/* Nobody asked for the creds, keep the packet. */
+				pr_debug("ucred: Sender pid %d is outside the dumped tree, dropping creds on id_for %x\n",
+					 ue->pid, pkt->entry->id_for);
+				ue->pid = 0;
 			} else if (ue->pid != 0) {
 				/*
 				 * A live sender outside the dumped tree won't
@@ -250,7 +267,8 @@ int sk_queue_post_actions(void)
 			 * was queued while neither end could pass credentials),
 			 * or pid_vnr() could not name a live sender from our
 			 * pid namespace. Either way send_one_pkt() restores the
-			 * packet without credentials.
+			 * packet without credentials. Hidden creds dropped
+			 * above get here with a zero pid too.
 			 */
 			ret = pb_write_one(img, pkt->entry, PB_SK_QUEUES);
 			if (ret < 0) {
@@ -274,7 +292,7 @@ next:
 	return ret;
 }
 
-static int queue_packet_entry(SkPacketEntry *entry, void *data, size_t len, struct pidfd_probe *probe)
+static int queue_packet_entry(SkPacketEntry *entry, void *data, size_t len, struct pidfd_probe *probe, int flags)
 {
 	PidfsAttrEntry *pei;
 	SkPacketEntry *pe;
@@ -311,6 +329,10 @@ static int queue_packet_entry(SkPacketEntry *entry, void *data, size_t len, stru
 
 	pe->id_for = entry->id_for;
 	pe->length = entry->length;
+	if (flags & SK_QUEUE_HIDDEN_CREDS) {
+		pe->has_creds_hidden = true;
+		pe->creds_hidden = true;
+	}
 	pe->ucred = ue;
 	ue->uid = entry->ucred->uid;
 	ue->gid = entry->ucred->gid;
@@ -568,7 +590,7 @@ static int dump_packet_cmsg(struct msghdr *mh, SkPacketEntry *pe, int flags, str
 	return ret;
 }
 
-static int dump_sk_queue_packet(int sock_fd, int sock_id, void *data, int size, int flags)
+static int dump_sk_queue_packet(int sock_fd, int sock_id, void *data, int size, int flags, bool *deferred)
 {
 	SkPacketEntry pe = SK_PACKET_ENTRY__INIT;
 	struct pidfd_probe probe = {};
@@ -622,10 +644,22 @@ static int dump_sk_queue_packet(int sock_fd, int sock_id, void *data, int size, 
 	if (ret < 0)
 		goto cleanup_packet;
 
+	/*
+	 * Most skbs have no creds. Don't keep these in memory until all tasks
+	 * are dumped, unless they have to go after a packet that is kept.
+	 */
+	if (ret == 1 && (flags & SK_QUEUE_HIDDEN_CREDS) && !pe.ucred->pid && !probe.stale &&
+	    !*deferred) {
+		xfree(pe.ucred);
+		pe.ucred = NULL;
+		ret = 0;
+	}
+
 	if (ret > 0) {
 		if (ret == 1) {
-			if (queue_packet_entry(&pe, data, pe.length, &probe))
+			if (queue_packet_entry(&pe, data, pe.length, &probe, flags))
 				goto cleanup_packet;
+			*deferred = true;
 		}
 		exit_code = 0;
 		goto cleanup_packet;
@@ -653,6 +687,7 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 	int exit_code = -1;
 	int passcred_set = 0;
 	int passpidfd_set = 0;
+	bool deferred = false; /* is a packet of this queue in packets_list? */
 	void *data;
 	socklen_t tmp;
 
@@ -707,6 +742,10 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 	 *
 	 * With SO_PASSCRED alone it gives no SCM_PIDFD, which tells whether
 	 * the sender is dead, so turn on SO_PASSPIDFD too.
+	 *
+	 * With both off the skb can still have creds: the sender had an option
+	 * on, or the receiver had one on at that time. The receiver sees them
+	 * once it turns an option on, so turn on both to save them.
 	 */
 	if (kdat.has_so_passpidfd) {
 		int passpidfd = 0, passcred = 0;
@@ -732,10 +771,24 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 				goto err_set_sock;
 			passpidfd_set = 1;
 		}
+
+		if (!passcred && !passpidfd) {
+			int one = 1;
+
+			if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSCRED, &one))
+				goto err_set_sock;
+			passcred_set = 1;
+
+			if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSPIDFD, &one))
+				goto err_set_sock;
+			passpidfd_set = 1;
+
+			flags |= SK_QUEUE_HIDDEN_CREDS;
+		}
 	}
 
 	while (1) {
-		ret = dump_sk_queue_packet(sock_fd, sock_id, data, size, flags);
+		ret = dump_sk_queue_packet(sock_fd, sock_id, data, size, flags, &deferred);
 		if (ret == 1)
 			break;
 		else if (ret == -1)
@@ -773,7 +826,7 @@ static int send_one_pkt(int fd, struct sk_packet *pkt)
 	int ret;
 	SkPacketEntry *entry = pkt->entry;
 	struct msghdr mh = {};
-	size_t msg_controllen = 0;
+	size_t msg_controllen = 0, no_creds_len;
 	struct iovec iov;
 	char cmsg[CMSG_MAX_SIZE];
 	struct cmsghdr *ch = NULL;
@@ -823,6 +876,8 @@ static int send_one_pkt(int fd, struct sk_packet *pkt)
 	 * boundaries messages should be saved.
 	 */
 
+	no_creds_len = msg_controllen;
+
 	/*
 	 * A packet without a struct pid is sent without SCM_CREDENTIALS:
 	 * __scm_send() fails a pid of 0 with -ESRCH. unix_maybe_add_creds()
@@ -869,6 +924,12 @@ static int send_one_pkt(int fd, struct sk_packet *pkt)
 	mh.msg_controllen = msg_controllen;
 
 	ret = sendmsg(fd, &mh, 0);
+	if (ret < 0 && errno == EPERM && entry->creds_hidden) {
+		/* Creds of another process take CAP_SYS_ADMIN. */
+		pr_warn("No permission to restore the sender of a packet, sending it without creds\n");
+		mh.msg_controllen = no_creds_len;
+		ret = sendmsg(fd, &mh, 0);
+	}
 	xfree(pkt->data);
 	xfree(pkt->scm);
 	if (ret < 0) {

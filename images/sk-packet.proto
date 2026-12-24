@@ -26,4 +26,7 @@ message sk_packet_entry {
 	// at dump time. ucred.pid is 0 then; restore sends the packet with
 	// the pid of a stand-in process that dies the same way.
 	optional pidfs_attr_entry dead_pid	= 129;
+	// The receiver had no option on to see ucred at dump time, so restore
+	// may leave it out if it has no right to send it.
+	optional bool		creds_hidden	= 130;
 }
