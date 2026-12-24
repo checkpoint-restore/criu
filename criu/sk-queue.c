@@ -11,6 +11,7 @@
 
 #include "common/list.h"
 #include "imgset.h"
+#include "kerndat.h"
 #include "image.h"
 #include "servicefd.h"
 #include "cr_options.h"
@@ -23,12 +24,23 @@
 #include "util.h"
 
 #include "sk-queue.h"
+#include "pidfd.h"
 #include "files.h"
 #include "protobuf.h"
 #include "images/sk-packet.pb-c.h"
 
 #undef LOG_PREFIX
 #define LOG_PREFIX "skqueue: "
+
+/* What the SCM_PIDFD cmsg of a peeked packet tells about its sender. */
+struct pidfd_probe {
+	bool probed;   /* an SCM_PIDFD cmsg was there */
+	bool stale;    /* the sender has been reaped */
+	bool has_exit; /* its wait(2) status is known */
+	int exit_code;
+	bool has_ino;  /* the pidfs ino of its struct pid is known */
+	uint64_t ino;
+};
 
 struct sk_packet {
 	struct list_head list;
@@ -39,6 +51,12 @@ struct sk_packet {
 	};
 	unsigned scm_len;
 	int *scm;
+	bool pidfd_probed;
+	bool pidfd_stale;
+	/* Dump: the dead sender's pidfs state, see sk_queue_post_actions() */
+	PidfsAttrEntry *dead_pid;
+	/* Restore: the sender, if it was dead at dump time */
+	struct dead_pidfd *dead_sender;
 };
 
 static LIST_HEAD(packets_list);
@@ -68,6 +86,15 @@ static int collect_one_packet(void *obj, ProtobufCMessage *msg, struct cr_img *i
 		xfree(pkt->data);
 		pr_perror("Unable to read packet data");
 		return -1;
+	}
+
+	pkt->dead_sender = NULL;
+	if (pkt->entry->dead_pid) {
+		pkt->dead_sender = dead_sender_add(pkt->entry->dead_pid, pkt->entry->id_for);
+		if (!pkt->dead_sender) {
+			xfree(pkt->data);
+			return -1;
+		}
 	}
 
 	/*
@@ -172,23 +199,77 @@ int sk_queue_post_actions(void)
 			struct pstree_item *item, *found = NULL;
 			SkUcredEntry *ue = pkt->entry->ucred;
 
-			for_each_pstree_item(item) {
-				if (item->pid->real == ue->pid) {
-					found = item;
-					break;
+			if (pkt->entry->creds_hidden && (ue->uid == INVALID_ID || ue->gid == INVALID_ID)) {
+				/*
+				 * Restore can't send ids that have no mapping
+				 * in the user namespace. Nobody asked for the
+				 * creds, so keep the packet without them.
+				 */
+				pr_debug("ucred: No mapping for the sender's ids on id_for %x\n",
+					 pkt->entry->id_for);
+				pkt->pidfd_stale = false;
+				ue->pid = 0;
+			}
+
+			if (ue->pid != 0 && !pkt->pidfd_stale) {
+				/*
+				 * A stale sender has been reaped: pidfs_exit()
+				 * runs from release_task(). A task in the tree
+				 * with its pid number is someone else that got
+				 * the number afterwards, so don't look it up.
+				 */
+				for_each_pstree_item(item) {
+					if (item->pid->real == ue->pid) {
+						found = item;
+						break;
+					}
 				}
 			}
 
-			if (!found) {
-				pr_warn("ucred: Can't find process with pid %d, ignoring packet\n",
-					ue->pid);
+			if (found) {
+				pr_debug("ucred: Fixup ucred pids %d -> %d\n",
+					 ue->pid, vpid(found));
+				ue->pid = vpid(found);
+			} else if (pkt->pidfd_stale) {
+				/*
+				 * Its pid number means nothing after restore.
+				 * Keep its pidfs state instead; restore stands
+				 * in for it with a process that dies the same
+				 * way.
+				 */
+				pr_debug("ucred: Sender pid %d is dead (pidfd), marking packet stale on id_for %x\n",
+					 ue->pid, pkt->entry->id_for);
+				pkt->entry->dead_pid = pkt->dead_pid;
+				ue->pid = 0;
+			} else if (ue->pid != 0 && pkt->entry->creds_hidden) {
+				/* Nobody asked for the creds, keep the packet. */
+				pr_debug("ucred: Sender pid %d is outside the dumped tree, dropping creds on id_for %x\n",
+					 ue->pid, pkt->entry->id_for);
+				ue->pid = 0;
+			} else if (ue->pid != 0) {
+				/*
+				 * A live sender outside the dumped tree won't
+				 * exist after restore, so drop the packet.
+				 * Without SO_PASSPIDFD a dead sender can't be
+				 * told apart and is dropped too.
+				 */
+				if (pkt->pidfd_probed)
+					pr_warn("ucred: Sender pid %d is alive but outside the dumped tree, dropping packet\n",
+						ue->pid);
+				else
+					pr_warn("ucred: Can't find process with pid %d, ignoring packet\n",
+						ue->pid);
 				goto next;
 			}
 
-			pr_debug("ucred: Fixup ucred pids %d -> %d\n",
-				 ue->pid, vpid(item));
-			ue->pid = vpid(item);
-
+			/*
+			 * A zero pid here means the skb has no struct pid (it
+			 * was queued while neither end could pass credentials),
+			 * or pid_vnr() could not name a live sender from our
+			 * pid namespace. Either way send_one_pkt() restores the
+			 * packet without credentials. Hidden creds dropped
+			 * above get here with a zero pid too.
+			 */
 			ret = pb_write_one(img, pkt->entry, PB_SK_QUEUES);
 			if (ret < 0) {
 				ret = -EIO;
@@ -211,8 +292,9 @@ next:
 	return ret;
 }
 
-static int queue_packet_entry(SkPacketEntry *entry, void *data, size_t len)
+static int queue_packet_entry(SkPacketEntry *entry, void *data, size_t len, struct pidfd_probe *probe, int flags)
 {
+	PidfsAttrEntry *pei;
 	SkPacketEntry *pe;
 	SkUcredEntry *ue;
 	void *p;
@@ -223,6 +305,7 @@ static int queue_packet_entry(SkPacketEntry *entry, void *data, size_t len)
 	sum += sizeof(*pkt);
 	sum += sizeof(*pkt->entry);
 	sum += sizeof(*pkt->entry->ucred);
+	sum += sizeof(*pkt->dead_pid);
 	sum += len;
 
 	pkt = xmalloc(sum);
@@ -231,20 +314,45 @@ static int queue_packet_entry(SkPacketEntry *entry, void *data, size_t len)
 
 	pe = (void *)pkt + sizeof(*pkt);
 	ue = (void *)pe + sizeof(*pe);
-	p = (void *)ue + sizeof(*ue);
+	pei = (void *)ue + sizeof(*ue);
+	p = (void *)pei + sizeof(*pei);
 
 	sk_packet_entry__init(pe);
 	sk_ucred_entry__init(ue);
+	pidfs_attr_entry__init(pei);
 
 	pkt->entry = pe;
 	pkt->data_off = p - (void *)pkt;
+	pkt->pidfd_probed = probe->probed;
+	pkt->pidfd_stale = probe->stale;
+	pkt->dead_pid = pei;
 
 	pe->id_for = entry->id_for;
 	pe->length = entry->length;
+	if (flags & SK_QUEUE_HIDDEN_CREDS) {
+		pe->has_creds_hidden = true;
+		pe->creds_hidden = true;
+	}
 	pe->ucred = ue;
 	ue->uid = entry->ucred->uid;
 	ue->gid = entry->ucred->gid;
 	ue->pid = entry->ucred->pid;
+	if (probe->has_exit) {
+		pei->has_exit_code = true;
+		pei->exit_code = probe->exit_code;
+	}
+	if (probe->has_ino) {
+		pei->has_ino = true;
+		pei->ino = probe->ino;
+	}
+	/*
+	 * Before Linux 6.17 a reaped sender yields no pidfd and so no ino.
+	 * The dump host pid then keeps its packets on one stand-in.
+	 */
+	if (entry->ucred->pid) {
+		pei->has_dump_pid = true;
+		pei->dump_pid = entry->ucred->pid;
+	}
 
 	pe->n_scm = entry->n_scm;
 
@@ -348,7 +456,33 @@ static int dump_sk_creds(struct ucred *ucred, SkPacketEntry *pe, int flags)
 	return 0;
 }
 
-static int dump_packet_cmsg(struct msghdr *mh, SkPacketEntry *pe, int flags)
+/*
+ * Close the fds recvmsg() installed for SCM_RIGHTS and SCM_PIDFD. On return
+ * msg_controllen covers only the cmsgs the kernel wrote in full.
+ */
+static void close_received_fds(struct msghdr *mh)
+{
+	struct cmsghdr *ch;
+
+	for (ch = CMSG_FIRSTHDR(mh); ch; ch = CMSG_NXTHDR(mh, ch)) {
+		int *fds, i, nr;
+
+		if (ch->cmsg_level != SOL_SOCKET)
+			continue;
+		if (ch->cmsg_type != SCM_RIGHTS && ch->cmsg_type != SCM_PIDFD)
+			continue;
+
+		fds = (int *)CMSG_DATA(ch);
+		nr = (ch->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+		for (i = 0; i < nr; i++) {
+			/* An SCM_PIDFD payload can be a raw negative errno. */
+			if (fds[i] >= 0)
+				close(fds[i]);
+		}
+	}
+}
+
+static int dump_packet_cmsg(struct msghdr *mh, SkPacketEntry *pe, int flags, struct pidfd_probe *probe)
 {
 	struct cmsghdr *ch;
 	int n_rights = 0;
@@ -381,6 +515,62 @@ static int dump_packet_cmsg(struct msghdr *mh, SkPacketEntry *pe, int flags)
 				if (ret < 0)
 					return -1;
 				continue;
+			} else if (ch->cmsg_len == CMSG_LEN(sizeof(int)) &&
+				   ch->cmsg_type == SCM_PIDFD) {
+				int pidfd = *(int *)CMSG_DATA(ch);
+
+				/*
+				 * The pid itself comes from SCM_CREDENTIALS.
+				 * The pidfd tells whether the sender is dead.
+				 *
+				 * A negative payload is what pidfd_prepare()
+				 * returned. For a reaped sender that is -EINVAL
+				 * up to Linux 6.15 and -ESRCH in 6.16. Since
+				 * 6.17 scm_pidfd_recv() passes PIDFD_STALE and
+				 * a reaped sender gets a real pidfd. Up to 6.15
+				 * -EINVAL also means a non-leader pid, which
+				 * only a CAP_SYS_ADMIN sender naming a tid can
+				 * cause; it is taken as reaped. Other errors
+				 * (6.16 -ENOENT for a non-leader, a full fd
+				 * table, no memory) fail the dump.
+				 */
+				if (pidfd < 0 && pidfd != -EINVAL && pidfd != -ESRCH) {
+					pr_err("Can't get a pidfd of the sender: %d\n", pidfd);
+					return -1;
+				}
+
+				probe->probed = true;
+				if (pidfd < 0) {
+					/* Definitively dead, and no fd to close. */
+					probe->stale = true;
+				} else {
+					int exited = 0;
+
+					/*
+					 * Without PIDFD_GET_INFO exit info the
+					 * kernel is older than 6.15, so a pidfd
+					 * here means a live sender.
+					 */
+					if (kdat.has_pidfd_get_info)
+						exited = pidfd_query_exit(pidfd, &probe->exit_code);
+					if (exited < 0) {
+						pr_err("Can't tell if the sender is dead\n");
+						close(pidfd);
+						return -1;
+					}
+					if (exited) {
+						probe->stale = true;
+						probe->has_exit = true;
+					}
+
+					/* The ino identifies the sender's struct pid. */
+					if (pidfd_query_ino(pidfd, &probe->ino) == 0)
+						probe->has_ino = true;
+
+					pr_debug("Closing pidfd %d received on queue peek\n", pidfd);
+					close(pidfd);
+				}
+				continue;
 			} else if (ch->cmsg_type == SCM_TIMESTAMP ||
 				   ch->cmsg_type == SCM_TIMESTAMPNS ||
 				   ch->cmsg_type == SCM_TIMESTAMPING) {
@@ -400,9 +590,10 @@ static int dump_packet_cmsg(struct msghdr *mh, SkPacketEntry *pe, int flags)
 	return ret;
 }
 
-static int dump_sk_queue_packet(int sock_fd, int sock_id, void *data, int size, int flags)
+static int dump_sk_queue_packet(int sock_fd, int sock_id, void *data, int size, int flags, bool *deferred)
 {
 	SkPacketEntry pe = SK_PACKET_ENTRY__INIT;
+	struct pidfd_probe probe = {};
 	int ret, exit_code = -1;
 	char cmsg[CMSG_MAX_SIZE];
 	struct iovec iov = {
@@ -442,14 +633,33 @@ static int dump_sk_queue_packet(int sock_fd, int sock_id, void *data, int size, 
 		return -1;
 	}
 
-	ret = dump_packet_cmsg(&msg, &pe, flags);
+	if (msg.msg_flags & MSG_CTRUNC) {
+		/* SCM_RIGHTS fds or SCM_PIDFD may be missing. */
+		close_received_fds(&msg);
+		pr_err("recvmsg failed: control data truncated\n");
+		return -1;
+	}
+
+	ret = dump_packet_cmsg(&msg, &pe, flags, &probe);
 	if (ret < 0)
 		goto cleanup_packet;
 
+	/*
+	 * Most skbs have no creds. Don't keep these in memory until all tasks
+	 * are dumped, unless they have to go after a packet that is kept.
+	 */
+	if (ret == 1 && (flags & SK_QUEUE_HIDDEN_CREDS) && !pe.ucred->pid && !probe.stale &&
+	    !*deferred) {
+		xfree(pe.ucred);
+		pe.ucred = NULL;
+		ret = 0;
+	}
+
 	if (ret > 0) {
 		if (ret == 1) {
-			if (queue_packet_entry(&pe, data, pe.length))
+			if (queue_packet_entry(&pe, data, pe.length, &probe, flags))
 				goto cleanup_packet;
+			*deferred = true;
 		}
 		exit_code = 0;
 		goto cleanup_packet;
@@ -475,6 +685,9 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 {
 	int ret, size, orig_peek_off;
 	int exit_code = -1;
+	int passcred_set = 0;
+	int passpidfd_set = 0;
+	bool deferred = false; /* is a packet of this queue in packets_list? */
 	void *data;
 	socklen_t tmp;
 
@@ -518,8 +731,64 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 		goto err_free;
 	}
 
+	/*
+	 * SO_PASSCRED and SO_PASSPIDFD only choose which cmsgs recvmsg()
+	 * builds from the creds stored in the skb. dump_sk_queue() is only
+	 * called for unix sockets, the only ones with SO_PASSPIDFD since
+	 * Linux 6.16.
+	 *
+	 * With SO_PASSPIDFD alone a peek gives no uid and gid, so turn on
+	 * SO_PASSCRED for it.
+	 *
+	 * With SO_PASSCRED alone it gives no SCM_PIDFD, which tells whether
+	 * the sender is dead, so turn on SO_PASSPIDFD too.
+	 *
+	 * With both off the skb can still have creds: the sender had an option
+	 * on, or the receiver had one on at that time. The receiver sees them
+	 * once it turns an option on, so turn on both to save them.
+	 */
+	if (kdat.has_so_passpidfd) {
+		int passpidfd = 0, passcred = 0;
+
+		if (dump_opt(sock_fd, SOL_SOCKET, SO_PASSPIDFD, &passpidfd))
+			goto err_set_sock;
+
+		if (dump_opt(sock_fd, SOL_SOCKET, SO_PASSCRED, &passcred))
+			goto err_set_sock;
+
+		if (passpidfd && !passcred) {
+			int one = 1;
+
+			if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSCRED, &one))
+				goto err_set_sock;
+			passcred_set = 1;
+		}
+
+		if (passcred && !passpidfd) {
+			int one = 1;
+
+			if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSPIDFD, &one))
+				goto err_set_sock;
+			passpidfd_set = 1;
+		}
+
+		if (!passcred && !passpidfd) {
+			int one = 1;
+
+			if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSCRED, &one))
+				goto err_set_sock;
+			passcred_set = 1;
+
+			if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSPIDFD, &one))
+				goto err_set_sock;
+			passpidfd_set = 1;
+
+			flags |= SK_QUEUE_HIDDEN_CREDS;
+		}
+	}
+
 	while (1) {
-		ret = dump_sk_queue_packet(sock_fd, sock_id, data, size, flags);
+		ret = dump_sk_queue_packet(sock_fd, sock_id, data, size, flags, &deferred);
 		if (ret == 1)
 			break;
 		else if (ret == -1)
@@ -528,6 +797,18 @@ int dump_sk_queue(int sock_fd, int sock_id, int flags)
 	exit_code = 0;
 
 err_set_sock:
+	if (passcred_set) {
+		int zero = 0;
+
+		if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSCRED, &zero))
+			exit_code = -1;
+	}
+	if (passpidfd_set) {
+		int zero = 0;
+
+		if (restore_opt(sock_fd, SOL_SOCKET, SO_PASSPIDFD, &zero))
+			exit_code = -1;
+	}
 	/*
 	 * Restore original peek offset.
 	 */
@@ -545,7 +826,7 @@ static int send_one_pkt(int fd, struct sk_packet *pkt)
 	int ret;
 	SkPacketEntry *entry = pkt->entry;
 	struct msghdr mh = {};
-	size_t msg_controllen = 0;
+	size_t msg_controllen = 0, no_creds_len;
 	struct iovec iov;
 	char cmsg[CMSG_MAX_SIZE];
 	struct cmsghdr *ch = NULL;
@@ -595,7 +876,15 @@ static int send_one_pkt(int fd, struct sk_packet *pkt)
 	 * boundaries messages should be saved.
 	 */
 
-	if (entry->ucred && entry->ucred->pid) {
+	no_creds_len = msg_controllen;
+
+	/*
+	 * A packet without a struct pid is sent without SCM_CREDENTIALS:
+	 * __scm_send() fails a pid of 0 with -ESRCH. unix_maybe_add_creds()
+	 * then adds no creds either, because socket options are restored
+	 * only after the queues are refilled (see peer_queue_restored).
+	 */
+	if (entry->ucred && (entry->ucred->pid || entry->dead_pid)) {
 		struct ucred *ucred;
 
 		ch = ch ? CMSG_NXTHDR(&mh, ch) : CMSG_FIRSTHDR(&mh);
@@ -609,20 +898,38 @@ static int send_one_pkt(int fd, struct sk_packet *pkt)
 		       CMSG_SPACE(sizeof(struct ucred)) >= sizeof(cmsg));
 
 		ucred = (struct ucred *)CMSG_DATA(ch);
-		ucred->pid = entry->ucred->pid;
+		if (entry->dead_pid) {
+			/*
+			 * The sender was dead at dump time. Its stand-in dies
+			 * before the tasks resume, so the skb ends up holding
+			 * a dead struct pid with the original exit status.
+			 */
+			ucred->pid = dead_sender_get(pkt->dead_sender);
+			if (ucred->pid < 0)
+				return -1;
+		} else {
+			ucred->pid = entry->ucred->pid;
+		}
 		ucred->uid = entry->ucred->uid;
 		ucred->gid = entry->ucred->gid;
 		msg_controllen += CMSG_SPACE(sizeof(struct ucred));
 
-		pr_debug("\tsend creds pid %d uid %d gid %d\n",
-			 entry->ucred->pid,
-			 entry->ucred->uid,
-			 entry->ucred->gid);
+		pr_debug("\tsend creds pid %d uid %d gid %d%s\n",
+			 ucred->pid,
+			 ucred->uid,
+			 ucred->gid,
+			 entry->dead_pid ? " (dead pid stand-in)" : "");
 	}
 
 	mh.msg_controllen = msg_controllen;
 
 	ret = sendmsg(fd, &mh, 0);
+	if (ret < 0 && errno == EPERM && entry->creds_hidden) {
+		/* Creds of another process take CAP_SYS_ADMIN. */
+		pr_warn("No permission to restore the sender of a packet, sending it without creds\n");
+		mh.msg_controllen = no_creds_len;
+		ret = sendmsg(fd, &mh, 0);
+	}
 	xfree(pkt->data);
 	xfree(pkt->scm);
 	if (ret < 0) {
@@ -633,6 +940,9 @@ static int send_one_pkt(int fd, struct sk_packet *pkt)
 		pr_err("Restored skb trimmed to %d/%d\n", ret, (unsigned int)entry->length);
 		return -1;
 	}
+
+	if (entry->dead_pid && dead_sender_put(pkt->dead_sender))
+		return -1;
 
 	return 0;
 }

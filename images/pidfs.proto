@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT
+
+syntax = "proto2";
+
+/*
+ * State pidfs keeps on the struct pid of a reaped task (struct pidfs_attr in
+ * fs/pidfs.c), as PIDFD_GET_INFO reports it. Only the exit code is kept:
+ * cgroupid means nothing after migration, and the coredump fields would need
+ * the stand-in to really dump core.
+ */
+message pidfs_attr_entry {
+	// wait(2) status from PIDFD_INFO_EXIT (Linux 6.15). Absent when the
+	// kernel did not report it.
+	optional sint32		exit_code	= 1;
+	// pidfs inode number of the struct pid. Set for queued packets only,
+	// as pidfd_entry has its own. Before Linux 6.17 a reaped sender
+	// yields no pidfd, so there is no ino to read.
+	optional uint64		ino		= 2;
+	// Dump host pid of the sender. Used to match entries that have no
+	// ino, so all packets of one dead sender share a stand-in.
+	optional uint32		dump_pid	= 3;
+}

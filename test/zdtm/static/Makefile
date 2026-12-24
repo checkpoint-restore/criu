@@ -74,6 +74,14 @@ TST_NOFILE	:=				\
 		pidfd_kill			\
 		fd_from_pidfd			\
 		fdsize				\
+		sk-unix-dgram-pidfd		\
+		sk-unix-dgram-pidfd-cred	\
+		sk-unix-dgram-pidfd-stale	\
+		sk-unix-dgram-pidfd-ino		\
+		sk-unix-dgram-pidfd-xtask	\
+		sk-unix-dgram-pidfd-reuse	\
+		sk-unix-dgram-cred-stale	\
+		sk-unix-dgram-cred-hidden	\
 		pipe00				\
 		pipe01				\
 		pipe02				\
@@ -161,6 +169,7 @@ TST_NOFILE	:=				\
 		sock_uid				\
 		sk-unix-unconn			\
 		sk-unix-unconn-seqpacket	\
+		sk-unix-dgram-cred-none		\
 		ipc_namespace			\
 		selfexe00			\
 		sem				\
@@ -467,6 +476,7 @@ TST_DIR		=				\
 		cgroup04			\
 		cgroupv2_00			\
 		cgroupv2_01			\
+		pidfd_dead_pids_max		\
 		cgroup_ifpriomap		\
 		cgroup_ignore			\
 		cgroup_stray			\
