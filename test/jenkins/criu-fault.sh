@@ -24,6 +24,7 @@ fi
 
 ./test/zdtm.py run -t zdtm/static/mntns_ghost --fault 2 --report report || fail
 ./test/zdtm.py run -t zdtm/static/mntns_ghost --fault 4 --report report || fail
+./test/zdtm.py run -t zdtm/static/inotify00 --fault 4 --report report -f h || fail
 
 ./test/zdtm.py run -t zdtm/static/mntns_ghost --fault 6 --report report || fail
 ./test/zdtm.py run -t zdtm/static/mntns_link_remap --fault 6 --report report || fail
