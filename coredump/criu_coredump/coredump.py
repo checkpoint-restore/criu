@@ -831,27 +831,22 @@ class coredump_generator:
         # First entry is pagemap_head, we will need it later to open
         # proper pages.img.
         pages_id = pagemap[0]["pages_id"]
+        address = page_no * PAGESIZE
         off = 0  # in pages
         for m in pagemap[1:]:
-            found = False
             num_pages = m.get("nr_pages", m["compat_nr_pages"])
-
-            for i in range(num_pages):
-                if m["vaddr"] + i * PAGESIZE == page_no * PAGESIZE:
-                    found = True
-                    break
-                off += 1
-
-            if not found:
+            index, remainder = divmod(address - m["vaddr"], PAGESIZE)
+            if remainder or not 0 <= index < num_pages:
+                off += num_pages
                 continue
 
             if "in_parent" in m and m["in_parent"]:
                 ppid = self.pstree[pid]["ppid"]
                 return self._get_page(ppid, page_no)
-            else:
-                with open(self._imgs_dir + "/pages-%s.img" % pages_id, 'rb') as f:
-                    f.seek(off * PAGESIZE)
-                    return f.read(PAGESIZE)
+
+            with open(self._imgs_dir + "/pages-%s.img" % pages_id, 'rb') as f:
+                f.seek((off + index) * PAGESIZE)
+                return f.read(PAGESIZE)
 
         return None
 
