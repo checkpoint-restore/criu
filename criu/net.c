@@ -3765,7 +3765,7 @@ static int prep_ns_sockets(struct ns_id *ns, bool for_dump)
 	}
 
 	if (for_dump) {
-		ret = ns->net.nlsk = socket(PF_NETLINK, SOCK_RAW, NETLINK_SOCK_DIAG);
+		ret = ns->net.nlsk = socket(PF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_SOCK_DIAG);
 		if (ret < 0) {
 			pr_perror("Can't create sock diag socket");
 			goto err_nl;
@@ -3854,8 +3854,7 @@ out:
 err_ret:
 	close(ns->net.seqsk);
 err_sq:
-	if (ns->net.nlsk >= 0)
-		close(ns->net.nlsk);
+	close_safe(&ns->net.nlsk);
 err_nl:
 	goto out;
 }

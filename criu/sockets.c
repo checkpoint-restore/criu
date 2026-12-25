@@ -34,10 +34,6 @@
 #undef LOG_PREFIX
 #define LOG_PREFIX "sockets: "
 
-#ifndef SOCK_DIAG_BY_FAMILY
-#define SOCK_DIAG_BY_FAMILY 20
-#endif
-
 #define SK_HASH_SIZE (1 << 14)
 
 #ifndef SO_GET_FILTER
@@ -799,14 +795,36 @@ static int inet_receive_one(struct nlmsghdr *h, struct ns_id *ns, void *arg)
 	return inet_collect_one(h, i->sdiag_family, type, ns);
 }
 
+/*
+ * diag_stream_dirty: a reply was cut in the middle, so old records may still
+ * sit on the socket. collect_err_called: the kernel sent an error reply, and
+ * an error reply always ends the stream, so nothing is left on the socket.
+ */
+static bool diag_stream_dirty;
+static bool collect_err_called;
+
 static int do_collect_req(int nl, struct sock_diag_req *req, int size,
 			  int (*receive_callback)(struct nlmsghdr *h, struct ns_id *ns, void *),
 			  int (*error_callback)(int err, struct ns_id *ns, void *), struct ns_id *ns, void *arg)
 {
-	int tmp = do_rtnl_req(nl, req, size, receive_callback, error_callback, ns, arg);
+	int tmp;
+
+	collect_err_called = false;
+	tmp = do_rtnl_req(nl, req, size, receive_callback, error_callback, ns, arg);
 	if (tmp == 0)
 		set_collect_bit(req->r.n.sdiag_family, req->r.n.sdiag_protocol);
+	else if (!collect_err_called)
+		diag_stream_dirty = true;
 	return tmp;
+}
+
+/*
+ * Sockets can change while we read them only in a netns that CRIU doesn't
+ * freeze: its own netns and external ones. Missed sockets are queried there.
+ */
+bool sk_diag_query_allowed(struct ns_id *ns)
+{
+	return ns->type == NS_CRIU || ns->ext_key;
 }
 
 static int collect_err(int err, struct ns_id *ns, void *arg)
@@ -815,6 +833,7 @@ static int collect_err(int err, struct ns_id *ns, void *arg)
 	char family[32], proto[32];
 	char msg[256];
 
+	collect_err_called = true;
 	snprintf(msg, sizeof(msg), "Sockets collect procedure family %s proto %s",
 		 socket_family_name(gr->family, family, sizeof(family)),
 		 socket_proto_name(gr->protocol, proto, sizeof(proto)));
@@ -874,6 +893,7 @@ int collect_sockets(struct ns_id *ns)
 	int nl = ns->net.nlsk;
 	struct sock_diag_req req;
 
+	diag_stream_dirty = false;
 	memset(&req, 0, sizeof(req));
 	req.hdr.nlmsg_len = sizeof(req);
 	req.hdr.nlmsg_type = SOCK_DIAG_BY_FAMILY;
@@ -994,9 +1014,10 @@ int collect_sockets(struct ns_id *ns)
 	if (tmp)
 		err = tmp;
 
-	/* don't need anymore */
-	close(nl);
-	ns->net.nlsk = -1;
+	if (!sk_diag_query_allowed(ns) || diag_stream_dirty) {
+		close(nl);
+		ns->net.nlsk = -1;
+	}
 
 	if (err && (ns->type == NS_CRIU)) {
 		/*
@@ -1008,6 +1029,18 @@ int collect_sockets(struct ns_id *ns)
 	}
 
 	return err;
+}
+
+void close_diag_sockets(void)
+{
+	struct ns_id *ns;
+
+	for (ns = ns_ids; ns; ns = ns->next) {
+		if (ns->nd != &net_ns_desc || ns->net.nlsk < 0)
+			continue;
+		close(ns->net.nlsk);
+		ns->net.nlsk = -1;
+	}
 }
 
 static uint32_t last_ns_id = 0;
