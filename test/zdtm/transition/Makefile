@@ -26,6 +26,7 @@ TST_NOFILE	=	\
 		rseq02		\
 		rseq03		\
 		stack		\
+		sigsegv		\
 
 
 TST_FILE	=	\
@@ -85,6 +86,7 @@ ptrace:		LDFLAGS += -pthread
 fork2:		CFLAGS += -D FORK2
 thread-bomb.o:	CFLAGS += -pthread
 thread-bomb:	LDFLAGS += -pthread
+sigsegv:	LDLIBS += -pthread
 rseq01:		LDLIBS += -pthread
 rseq02:		CFLAGS += -D NORESTART
 rseq02:		LDLIBS += -pthread

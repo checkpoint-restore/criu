@@ -79,6 +79,7 @@
 #include "aio.h"
 #include "lsm.h"
 #include "seccomp.h"
+#include "sud.h"
 #include "seize.h"
 #include "fault-injection.h"
 #include "dump.h"
@@ -753,6 +754,8 @@ int dump_thread_core(int pid, CoreEntry *core, const struct parasite_dump_thread
 	}
 	if (!ret)
 		ret = seccomp_dump_thread(pid, tc);
+	if (!ret)
+		ret = sud_dump_thread(pid, tc);
 
 	/*
 	 * We are dumping rseq() in the dump_thread_rseq() function,
@@ -1755,6 +1758,7 @@ static int cr_pre_dump_finish(int status, const InventoryEntry *parent_ie)
 
 	free_pstree(root_item);
 	seccomp_free_entries();
+	sud_free_entries();
 
 	if (irmap_predump_run()) {
 		ret = -1;
@@ -2018,6 +2022,7 @@ static int cr_dump_finish(int ret)
 	timing_stop(TIME_FROZEN);
 	free_pstree(root_item);
 	seccomp_free_entries();
+	sud_free_entries();
 	free_file_locks();
 	free_link_remaps();
 	free_aufs_branches();

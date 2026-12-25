@@ -104,4 +104,13 @@ struct prctl_mm_map {
 # define PR_TIMER_CREATE_RESTORE_IDS_GET        2
 #endif
 
+#ifndef PR_SYS_DISPATCH_OFF
+#define PR_SYS_DISPATCH_OFF 0
+#endif
+
+#ifndef PR_SYS_DISPATCH_EXCLUSIVE_ON
+#define PR_SYS_DISPATCH_EXCLUSIVE_ON 1
+#define PR_SYS_DISPATCH_INCLUSIVE_ON 2
+#endif
+
 #endif /* __CR_PRCTL_H__ */

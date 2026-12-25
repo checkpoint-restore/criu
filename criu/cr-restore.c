@@ -80,6 +80,7 @@
 #include "aio.h"
 #include "lsm.h"
 #include "seccomp.h"
+#include "sud.h"
 #include "fault-injection.h"
 #include "sk-queue.h"
 #include "sigframe.h"
@@ -574,6 +575,11 @@ static int open_cores(int pid, CoreEntry *leader_core)
 
 		rseqs[i].rseq_abi_pointer = rseqe->rseq_abi_pointer;
 		rseqs[i].rseq_cs_pointer = rseqe->rseq_cs_pointer;
+	}
+
+	for (i = 0; i < current->nr_threads; i++) {
+		if (sud_prepare_thread(cores[i]->thread_core, &rsti(current)->suds[i]))
+			return -1;
 	}
 
 	return 0;
@@ -1908,6 +1914,28 @@ static int restore_rseq_cs(void)
 	return 0;
 }
 
+/*
+ * Syscall User Dispatch can't be suspended, so it has to be the last thing we
+ * restore: from now on the tasks can't execute a syscall on our behalf.
+ */
+static int restore_suds(void)
+{
+	struct pstree_item *item;
+	int i;
+
+	for_each_pstree_item(item) {
+		if (!task_alive(item))
+			continue;
+
+		for (i = 0; i < item->nr_threads; i++) {
+			if (sud_restore_thread(item->threads[i].real, &rsti(item)->suds[i]))
+				return -1;
+		}
+	}
+
+	return 0;
+}
+
 static int catch_tasks(pid_t *pids, int nr_tasks)
 {
 	struct pstree_item *item;
@@ -2418,6 +2446,9 @@ skip_ns_bouncing:
 
 	if (restore_freezer_state())
 		pr_err("Unable to restore freezer state\n");
+
+	if (restore_suds())
+		goto out_kill_network_unlocked;
 
 	/* Detaches from processes and they continue run through sigreturn. */
 	if (finalize_restore_detach())
