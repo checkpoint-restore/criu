@@ -34,6 +34,7 @@ TST_NOFILE	:=				\
 		timerfd				\
 		timerfd_abs_disarmed		\
 		timerslack_ns			\
+		syscall_user_dispatch		\
 		unbound_sock			\
 		sched_prio00			\
 		sched_policy00			\
@@ -684,6 +685,7 @@ sigaltstack:		LDLIBS += -pthread
 seccomp_filter_tsync:	LDLIBS += -pthread
 seccomp_filter_threads:	LDLIBS += -pthread
 timerslack_ns:		LDLIBS += -pthread
+syscall_user_dispatch:	LDLIBS += -pthread
 personality00:		LDLIBS += -pthread
 shm:			CFLAGS += -DNEW_IPC_NS
 msgque:			CFLAGS += -DNEW_IPC_NS
