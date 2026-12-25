@@ -22,7 +22,12 @@ const char *test_author = "Andrey Vagin <avagin@parallels.com";
 #include <stdlib.h>
 #include <signal.h>
 #include <sched.h>
+#include <netinet/in.h>
 #include <netinet/tcp.h>
+
+#ifndef TCP_FASTOPEN_NO_COOKIE
+#define TCP_FASTOPEN_NO_COOKIE 34
+#endif
 
 static int port = 8880;
 
@@ -66,6 +71,7 @@ int main(int argc, char **argv)
 	int pfd[2];
 	int val;
 	socklen_t optlen;
+	bool fastopen_no_cookie = false;
 
 #ifdef ZDTM_IPT_CONNTRACK
 	if (unshare(CLONE_NEWNET)) {
@@ -170,6 +176,17 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	/* The accepted socket inherits the option from the listener. */
+	val = 1;
+	if (setsockopt(fd_s, IPPROTO_TCP, TCP_FASTOPEN_NO_COOKIE, &val, sizeof(val))) {
+		if (errno != ENOPROTOOPT) {
+			pr_perror("setsockopt(TCP_FASTOPEN_NO_COOKIE)");
+			return 1;
+		}
+	} else {
+		fastopen_no_cookie = true;
+	}
+
 	close(pfd[0]);
 	if (write(pfd[1], &port, sizeof(port)) != sizeof(port)) {
 		pr_perror("Can't send port");
@@ -233,6 +250,18 @@ int main(int argc, char **argv)
 	if (val != 1) {
 		fail("SO_REUSEADDR are not set for %d", fd);
 		return 1;
+	}
+
+	if (fastopen_no_cookie) {
+		optlen = sizeof(val);
+		if (getsockopt(fd, IPPROTO_TCP, TCP_FASTOPEN_NO_COOKIE, &val, &optlen)) {
+			pr_perror("getsockopt(TCP_FASTOPEN_NO_COOKIE)");
+			return 1;
+		}
+		if (val != 1) {
+			fail("TCP_FASTOPEN_NO_COOKIE is not set for %d", fd);
+			return 1;
+		}
 	}
 
 	pass();
