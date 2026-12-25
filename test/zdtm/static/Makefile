@@ -224,6 +224,7 @@ TST_NOFILE	:=				\
 		stopped12			\
 		stopped03			\
 		stopped04			\
+		stopped_sigsegv			\
 		rtc				\
 		clean_mntns			\
 		mntns_rw_ro_rw			\
@@ -743,6 +744,7 @@ selinux02:		CFLAGS += -DUSING_SOCKCREATE
 stopped01:		CFLAGS += -DZDTM_STOPPED_KILL
 stopped02:		CFLAGS += -DZDTM_STOPPED_TKILL
 stopped12:		CFLAGS += -DZDTM_STOPPED_KILL -DZDTM_STOPPED_TKILL
+stopped_sigsegv:	LDLIBS += -pthread
 clone_fs:		LDLIBS += -pthread
 # As generating dependencies won't work without proper includes,
 # we have to explicitly specify both .o and .d for this case:

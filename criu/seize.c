@@ -1159,6 +1159,12 @@ int collect_pstree(void)
 	root_item->pid->state = ret;
 	dmpi(root_item)->fdsize = creds.fdsize;
 
+	if (ret == TASK_DEAD) {
+		pr_err("The root task %d has died while it was being seized\n", pid);
+		set_cr_errno(ESRCH);
+		goto err;
+	}
+
 	ret = seccomp_collect_entry(pid, creds.s.seccomp_mode);
 	if (ret < 0)
 		goto err;
