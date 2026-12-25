@@ -1175,8 +1175,11 @@ static int create_link_remap(char *path, int len, int lfd, u32 *idp, struct ns_i
 		}
 	}
 
-	if (note_link_remap(link_name, nsid))
+	if (note_link_remap(link_name, nsid)) {
+		if (unlinkat(mntns_root, link_name, 0))
+			pr_perror("Failed to cleanup %s link remap", link_name);
 		return -1;
+	}
 
 	fe.type = FD_TYPES__REG;
 	fe.id = rfe.id;
