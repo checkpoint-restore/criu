@@ -857,6 +857,7 @@ int criu_set_lsm_mount_context(const char *name)
 
 void criu_local_set_timeout(criu_opts *opts, unsigned int timeout)
 {
+	opts->rpc->has_timeout = true;
 	opts->rpc->timeout = timeout;
 }
 
