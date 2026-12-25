@@ -101,7 +101,7 @@ static int iptables_connection_switch_raw(int family, u32 *src_addr, u16 src_por
 	 * a child and the child can't be waited from SIGCHLD handler.
 	 */
 	ret = cr_system(-1, -1, -1, "sh", argv, 0);
-	if (ret < 0 || !WIFEXITED(ret) || WEXITSTATUS(ret)) {
+	if (ret < 0) {
 		pr_err("Iptables configuration failed\n");
 		return -1;
 	}
