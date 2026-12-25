@@ -107,19 +107,25 @@ int kmtIoctl(int fd, unsigned long request, void *arg)
 
 static void free_e(CriuKfd *e)
 {
+	if (!e)
+		return;
+
 	for (int i = 0; i < e->n_bo_entries; i++) {
 		if (e->bo_entries[i])
 			xfree(e->bo_entries[i]);
 	}
+	xfree(e->bo_entries);
 
 	for (int i = 0; i < e->n_device_entries; i++) {
 		if (e->device_entries[i]) {
 			for (int j = 0; j < e->device_entries[i]->n_iolinks; j++)
 				xfree(e->device_entries[i]->iolinks[j]);
 
+			xfree(e->device_entries[i]->iolinks);
 			xfree(e->device_entries[i]);
 		}
 	}
+	xfree(e->device_entries);
 	xfree(e);
 }
 
@@ -219,7 +225,6 @@ int topology_to_devinfo(struct tp_system *sys, struct device_maps *maps, KfdDevi
 
 		if (node->num_valid_iolinks) {
 			struct tp_iolink *iolink;
-			uint32_t iolink_index = 0;
 
 			devinfo->iolinks = xmalloc(sizeof(DevIolink *) * node->num_valid_iolinks);
 			if (!devinfo->iolinks)
@@ -227,6 +232,7 @@ int topology_to_devinfo(struct tp_system *sys, struct device_maps *maps, KfdDevi
 
 			list_for_each_entry(iolink, &node->iolinks, listm) {
 				bool link_to_present_node = false;
+				DevIolink *link;
 
 				if (!iolink->valid)
 					continue;
@@ -238,17 +244,15 @@ int topology_to_devinfo(struct tp_system *sys, struct device_maps *maps, KfdDevi
 				if (!link_to_present_node)
 					continue;
 
-				devinfo->iolinks[iolink_index] = xmalloc(sizeof(DevIolink));
-				if (!devinfo->iolinks[iolink_index])
+				link = xmalloc(sizeof(*link));
+				if (!link)
 					return -ENOMEM;
 
-				dev_iolink__init(devinfo->iolinks[iolink_index]);
-
-				devinfo->iolinks[iolink_index]->type = iolink->type;
-				devinfo->iolinks[iolink_index]->node_to_id = iolink->node_to_id;
-				iolink_index++;
+				dev_iolink__init(link);
+				link->type = iolink->type;
+				link->node_to_id = iolink->node_to_id;
+				devinfo->iolinks[devinfo->n_iolinks++] = link;
 			}
-			devinfo->n_iolinks = iolink_index;
 		}
 	}
 	return 0;
@@ -842,7 +846,7 @@ void *dump_bo_contents(void *_thread_data)
 	ret = amdgpu_device_initialize(thread_data->drm_fd, &major, &minor, &h_dev);
 	if (ret) {
 		pr_err("failed to initialize device - %s\n", strerror(-ret));
-		goto exit;
+		goto out;
 	}
 
 	ret = amdgpu_query_gpu_info(h_dev, &gpu_info);
@@ -902,15 +906,14 @@ void *dump_bo_contents(void *_thread_data)
 	}
 
 exit:
-	pr_info("Thread[0x%x] done num_bos:%d ret:%d\n", thread_data->gpu_id, num_bos, ret);
-
 	if (bo_contents_fd >= 0)
 		close(bo_contents_fd);
 
 	xfree(buffer);
 
 	amdgpu_device_deinitialize(h_dev);
-
+out:
+	pr_info("Thread[0x%x] done num_bos:%d ret:%d\n", thread_data->gpu_id, num_bos, ret);
 	thread_data->ret = ret;
 	return NULL;
 };
@@ -935,7 +938,7 @@ void *restore_bo_contents(void *_thread_data)
 	ret = amdgpu_device_initialize(thread_data->drm_fd, &major, &minor, &h_dev);
 	if (ret) {
 		pr_err("failed to initialize device - %s\n", strerror(-ret));
-		goto exit;
+		goto out;
 	}
 
 	ret = amdgpu_query_gpu_info(h_dev, &gpu_info);
@@ -1001,14 +1004,14 @@ void *restore_bo_contents(void *_thread_data)
 	}
 
 exit:
-	pr_info("Thread[0x%x] done num_bos:%d ret:%d\n", thread_data->gpu_id, num_bos, ret);
-
 	if (bo_contents_fd >= 0)
 		close(bo_contents_fd);
 
 	xfree(buffer);
 
 	amdgpu_device_deinitialize(h_dev);
+out:
+	pr_info("Thread[0x%x] done num_bos:%d ret:%d\n", thread_data->gpu_id, num_bos, ret);
 	thread_data->ret = ret;
 	return NULL;
 };
@@ -1076,37 +1079,72 @@ int restore_hsakmt_shared_mem(const uint64_t shared_mem_size, const uint32_t sha
 	return 0;
 }
 
-int amdgpu_unpause_processes(int pid)
+static int unpause_process(int fd)
 {
-	int ret = 0;
 	struct kfd_ioctl_criu_args args = { 0 };
-	struct list_head *l = get_dumped_fds();
-	struct dumped_fd *st;
 
-	list_for_each_entry(st, l, l) {
-		if (st->is_drm) {
-			close(st->fd);
-		} else {
-			args.op = KFD_CRIU_OP_UNPAUSE;
-
-			ret = kmtIoctl(st->fd, AMDKFD_IOC_CRIU_OP, &args);
-			if (ret) {
-				pr_perror("Failed to unpause process");
-				goto exit;
-			}
-		}
+	args.op = KFD_CRIU_OP_UNPAUSE;
+	if (kmtIoctl(fd, AMDKFD_IOC_CRIU_OP, &args)) {
+		pr_perror("Failed to unpause process");
+		return -1;
 	}
 
-	if (post_dump_dmabuf_check() < 0)
+	return 0;
+}
+
+/*
+ * Unpause every recorded KFD process, even if one of them fails, so that
+ * no process is resumed with its queues still evicted.
+ */
+static int unpause_dumped_processes(void)
+{
+	struct dumped_fd *st;
+	int ret = 0;
+
+	list_for_each_entry(st, get_dumped_fds(), l) {
+		if (st->is_drm)
+			continue;
+
+		if (unpause_process(st->fd))
+			ret = -1;
+	}
+
+	return ret;
+}
+
+int amdgpu_unpause_processes(int pid)
+{
+	int ret;
+
+	ret = unpause_dumped_processes();
+	if (!ret && post_dump_dmabuf_check() < 0)
 		ret = -1;
 
-exit:
 	pr_info("Process unpaused %s (ret:%d)\n", ret ? "Failed" : "Ok", ret);
 	clear_dumped_fds();
 
 	return ret;
 }
 CR_PLUGIN_REGISTER_HOOK(CR_PLUGIN_HOOK__DUMP_DEVICES_LATE, amdgpu_unpause_processes)
+
+/*
+ * DUMP_DEVICES_LATE runs only when all tasks have been dumped. If the dump
+ * fails earlier, the processes paused by KFD_CRIU_OP_PROCESS_INFO are still
+ * recorded here, and CRIU is about to resume them.
+ */
+static int amdgpu_plugin_dump_finish(int dump_ret)
+{
+	int ret;
+
+	if (list_empty(get_dumped_fds()))
+		return -ENOTSUP;
+
+	ret = unpause_dumped_processes();
+	clear_dumped_fds();
+
+	return ret;
+}
+CR_PLUGIN_REGISTER_HOOK(CR_PLUGIN_HOOK__DUMP_FINISH, amdgpu_plugin_dump_finish)
 
 int store_dmabuf_fd(int handle, int fd)
 {
@@ -1315,7 +1353,7 @@ exit:
 static int save_bos(int id, int fd, struct kfd_ioctl_criu_args *args, struct kfd_criu_bo_bucket *bo_buckets, CriuKfd *e)
 {
 	struct thread_data *thread_datas;
-	int ret = 0, i;
+	int ret = 0, i, created_threads = 0;
 	amdgpu_device_handle h_dev;
 	uint32_t major, minor;
 
@@ -1343,6 +1381,10 @@ static int save_bos(int id, int fd, struct kfd_ioctl_criu_args *args, struct kfd
 		boinfo->alloc_flags = bo_bucket->alloc_flags;
 
 		ret = amdgpu_device_initialize(node_get_drm_render_device(sys_get_node_by_gpu_id(&src_topology, bo_bucket->gpu_id)), &major, &minor, &h_dev);
+		if (ret) {
+			pr_err("Failed to initialize amdgpu device - %s\n", strerror(-ret));
+			goto exit;
+		}
 
 		boinfo->handle = get_gem_handle(h_dev, bo_bucket->dmabuf_fd);
 
@@ -1363,7 +1405,7 @@ static int save_bos(int id, int fd, struct kfd_ioctl_criu_args *args, struct kfd
 		dev = sys_get_node_by_index(&src_topology, i);
 		if (!dev) {
 			ret = -ENODEV;
-			goto exit;
+			break;
 		}
 
 		thread_datas[i].id = id;
@@ -1375,32 +1417,31 @@ static int save_bos(int id, int fd, struct kfd_ioctl_criu_args *args, struct kfd
 		thread_datas[i].drm_fd = node_get_drm_render_device(dev);
 		if (thread_datas[i].drm_fd < 0) {
 			ret = thread_datas[i].drm_fd;
-			goto exit;
+			break;
 		}
 
 		ret_thread = pthread_create(&thread_datas[i].thread, NULL, dump_bo_contents, (void *)&thread_datas[i]);
 		if (ret_thread) {
 			pr_err("Failed to create thread[%i]\n", i);
 			ret = -ret_thread;
-			goto exit;
+			break;
 		}
+		created_threads++;
 	}
 
-	for (int i = 0; i < e->num_of_gpus; i++) {
+	/*
+	 * The workers use thread_datas, which is freed below, and the DMA-buf
+	 * fds, which the caller closes, so wait for all of them even if one of
+	 * them fails.
+	 */
+	for (int i = 0; i < created_threads; i++) {
 		pthread_join(thread_datas[i].thread, NULL);
 		pr_info("Thread[0x%x] finished ret:%d\n", thread_datas[i].gpu_id, thread_datas[i].ret);
 
-		if (thread_datas[i].ret) {
+		if (thread_datas[i].ret && !ret)
 			ret = thread_datas[i].ret;
-			goto exit;
-		}
 	}
 exit:
-	for (int i = 0; i < e->num_of_bos; i++) {
-		if (bo_buckets[i].dmabuf_fd != KFD_INVALID_FD)
-			close(bo_buckets[i].dmabuf_fd);
-	}
-
 	xfree(thread_datas);
 	pr_info("Dumped bos %s (ret:%d)\n", ret ? "failed" : "ok", ret);
 	return ret;
@@ -1469,6 +1510,7 @@ static int amdgpu_plugin_dump_drm_file(int fd, int id, struct stat *st)
 int amdgpu_plugin_dump_file(int fd, int id)
 {
 	struct kfd_ioctl_criu_args args = { 0 };
+	bool bos_checkpointed = false;
 	char img_path[PATH_MAX];
 	struct stat st, st_kfd;
 	unsigned char *buf;
@@ -1536,6 +1578,17 @@ int amdgpu_plugin_dump_file(int fd, int id)
 		goto exit;
 	}
 
+	/*
+	 * The process info ioctl has paused the queues of the process. Record
+	 * the process now, so that its queues are unpaused even if the dump
+	 * fails before it completes.
+	 */
+	ret = record_dumped_fd(fd, false);
+	if (ret) {
+		unpause_process(fd);
+		goto exit;
+	}
+
 	pr_info("devices:%" PRIu32 " bos:%" PRIu32 " objects:%" PRIu32 " priv_data:%" PRIu64 "\n",
 		args.num_devices, args.num_bos, args.num_objects, args.priv_data_size);
 
@@ -1573,6 +1626,8 @@ int amdgpu_plugin_dump_file(int fd, int id)
 		pr_perror("Failed to call dumper (process) ioctl");
 		goto exit;
 	}
+	/* The ioctl has exported a DMA-buf fd for each VRAM and GTT buffer object */
+	bos_checkpointed = true;
 
 	ret = save_devices(fd, &args, (struct kfd_criu_device_bucket *)args.devices, e);
 	if (ret)
@@ -1611,11 +1666,16 @@ int amdgpu_plugin_dump_file(int fd, int id)
 
 	xfree(buf);
 
-	ret = record_dumped_fd(fd, false);
-	if (ret)
-		goto exit;
-
 exit:
+	if (bos_checkpointed) {
+		struct kfd_criu_bo_bucket *bo_buckets = (struct kfd_criu_bo_bucket *)args.bos;
+
+		for (int i = 0; i < args.num_bos; i++) {
+			if (bo_buckets[i].dmabuf_fd != KFD_INVALID_FD)
+				close(bo_buckets[i].dmabuf_fd);
+		}
+	}
+
 	xfree((void *)args.devices);
 	xfree((void *)args.bos);
 	xfree((void *)args.priv_data);
@@ -1672,6 +1732,7 @@ static int restore_devices(struct kfd_ioctl_criu_args *args, CriuKfd *e)
 		if (drm_fd < 0) {
 			pr_err("Can't open drm render fd for minor %d - %s\n",
 			       tp_node->drm_render_minor, strerror(-drm_fd));
+			ret = drm_fd;
 			goto exit;
 		} else {
 			pr_info("passing drm render fd = %d to driver\n", drm_fd);
@@ -1836,7 +1897,7 @@ exit_parallel:
 			if (!dev) {
 				pr_err("Failed to find node with gpu_id:0x%04x\n", target_gpu_id);
 				ret = -ENODEV;
-				goto exit;
+				break;
 			}
 
 			thread_datas[thread_i].id = id;
@@ -1848,8 +1909,8 @@ exit_parallel:
 
 			thread_datas[thread_i].drm_fd = node_get_drm_render_device(dev);
 			if (thread_datas[thread_i].drm_fd < 0) {
-				ret = -thread_datas[thread_i].drm_fd;
-				goto exit;
+				ret = thread_datas[thread_i].drm_fd;
+				break;
 			}
 
 			ret_thread = pthread_create(&thread_datas[thread_i].thread, NULL, restore_bo_contents,
@@ -1857,19 +1918,21 @@ exit_parallel:
 			if (ret_thread) {
 				pr_err("Failed to create thread[%i] ret:%d\n", thread_i, ret_thread);
 				ret = -ret_thread;
-				goto exit;
+				break;
 			}
 			thread_i++;
 		}
 
-		for (int i = 0; i < e->num_of_gpus; i++) {
+		/*
+		 * The workers use the DMA-buf fds and thread_datas freed below,
+		 * so wait for all of them even if one of them fails.
+		 */
+		for (int i = 0; i < thread_i; i++) {
 			pthread_join(thread_datas[i].thread, NULL);
 			pr_info("Thread[0x%x] finished ret:%d\n", thread_datas[i].gpu_id, thread_datas[i].ret);
 
-			if (thread_datas[i].ret) {
+			if (thread_datas[i].ret && !ret)
 				ret = thread_datas[i].ret;
-				goto exit;
-			}
 		}
 	}
 exit:
@@ -2007,34 +2070,38 @@ int amdgpu_plugin_restore_file(int id, bool *retry_needed)
 	fd = open(AMDGPU_KFD_DEVICE, O_RDWR | O_CLOEXEC);
 	if (fd < 0) {
 		pr_perror("failed to open kfd in plugin");
+		close(img_fd);
 		return -1;
 	}
 
 	pr_info("Opened kfd, fd = %d\n", fd);
 
-	if (!kernel_supports_criu(fd))
+	if (!kernel_supports_criu(fd)) {
+		close(img_fd);
+		close(fd);
 		return -ENOTSUP;
+	}
 
 	pr_info("KFD Image file size:%ld\n", img_size);
 	buf = xmalloc(img_size);
 	if (!buf) {
 		close(img_fd);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto exit;
 	}
 
 	ret = img_read(img_fd, buf, img_size);
 	close(img_fd);
 	if (ret) {
 		pr_err("Unable to read from %s\n", img_path);
-		xfree(buf);
-		return ret;
+		goto exit;
 	}
 
 	e = criu_kfd__unpack(NULL, img_size, buf);
 	if (e == NULL) {
 		pr_err("Unable to parse the KFD message %#x\n", id);
-		xfree(buf);
-		return -1;
+		ret = -1;
+		goto exit;
 	}
 
 	/*
@@ -2117,6 +2184,7 @@ exit:
 
 	if (ret) {
 		pr_err("Failed to restore (ret:%d)\n", ret);
+		close(fd);
 		fd = ret;
 	} else {
 		pr_info("Restore successful (fd:%d)\n", fd);
