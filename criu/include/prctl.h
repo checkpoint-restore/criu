@@ -46,6 +46,17 @@
 #define PR_CAP_AMBIENT_RAISE 2
 #endif
 
+#ifndef PR_MCE_KILL
+#define PR_MCE_KILL	    33
+#define PR_MCE_KILL_SET	    1
+#define PR_MCE_KILL_LATE    0
+#define PR_MCE_KILL_EARLY   1
+#define PR_MCE_KILL_DEFAULT 2
+#endif
+#ifndef PR_MCE_KILL_GET
+#define PR_MCE_KILL_GET 34
+#endif
+
 #ifndef PR_SET_MM
 #define PR_SET_MM	      35
 #define PR_SET_MM_START_CODE  1

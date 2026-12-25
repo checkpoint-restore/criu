@@ -710,6 +710,30 @@ static int restore_personality(struct thread_restore_args *args)
 	return 0;
 }
 
+/*
+ * Restore the per-thread PR_MCE_KILL policy.
+ *
+ * The policy is kept in the per-task PF_MCE_PROCESS/PF_MCE_EARLY flags, so it
+ * has to be restored for the leader and every worker thread separately.
+ * PR_MCE_KILL_SET with PR_MCE_KILL_DEFAULT clears both flags, which is needed
+ * to bring a thread back to the default policy.
+ */
+static int restore_mce_kill(struct thread_restore_args *args)
+{
+	long ret;
+
+	if (!args->has_mce_kill_policy)
+		return 0;
+
+	ret = sys_prctl(PR_MCE_KILL, PR_MCE_KILL_SET, args->mce_kill_policy, 0, 0);
+	if (ret) {
+		pr_err("Unable to set PR_MCE_KILL policy %u: %ld\n", args->mce_kill_policy, ret);
+		return -1;
+	}
+
+	return 0;
+}
+
 static void noinline rst_sigreturn(unsigned long new_sp, struct rt_sigframe *sigframe)
 {
 	ARCH_RT_SIGRETURN_RST(new_sp, sigframe);
@@ -875,6 +899,9 @@ __visible long __export_restore_thread(struct thread_restore_args *args)
 		goto core_restore_end;
 
 	if (restore_personality(args))
+		goto core_restore_end;
+
+	if (restore_mce_kill(args))
 		goto core_restore_end;
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);
@@ -2966,6 +2993,9 @@ __visible long __export_restore_task(struct task_restore_args *args)
 		goto core_restore_end;
 
 	if (restore_personality(args->t))
+		goto core_restore_end;
+
+	if (restore_mce_kill(args->t))
 		goto core_restore_end;
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);

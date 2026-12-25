@@ -208,6 +208,16 @@ static int dump_thread_common(struct parasite_dump_thread *ti)
 		ti->timerslack_ns = (unsigned long)slack;
 	}
 
+	{
+		long policy = sys_prctl(PR_MCE_KILL_GET, 0, 0, 0, 0);
+		if (policy < 0 || policy > PR_MCE_KILL_DEFAULT) {
+			pr_err("Unable to get MCE kill policy: %ld\n", policy);
+			ret = policy < 0 ? (int)policy : -EINVAL;
+			goto out;
+		}
+		ti->mce_kill_policy = (u32)policy;
+	}
+
 	ret = sys_prctl(PR_GET_NAME, (unsigned long)&ti->comm, 0, 0, 0);
 	if (ret) {
 		pr_err("Unable to get the thread name: %d\n", ret);
