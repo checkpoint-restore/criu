@@ -5,6 +5,7 @@ TESTS += test_self
 TESTS += test_notify
 TESTS += test_rpc_config
 TESTS += test_iters
+TESTS += test_iters_err
 TESTS += test_errno
 TESTS += test_join_ns
 TESTS += test_pre_dump
