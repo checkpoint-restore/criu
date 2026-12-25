@@ -46,6 +46,7 @@ TST_NOFILE	:=				\
 		socket6_udp			\
 		socket6_udp_mcast		\
 		socket_udp_shutdown		\
+                socket_udp-multicast           \
 		socket_icmp			\
 		socket6_icmp			\
 		sk-freebind			\
