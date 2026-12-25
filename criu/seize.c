@@ -19,6 +19,7 @@
 #include "plugin.h"
 #include "proc_parse.h"
 #include "seccomp.h"
+#include "sud.h"
 #include "seize.h"
 #include "stats.h"
 #include "string.h"
@@ -761,6 +762,12 @@ static int collect_children(struct pstree_item *item)
 		if (ret < 0)
 			goto free;
 
+		if (c->pid->state != TASK_DEAD) {
+			ret = sud_suspend_thread(pid);
+			if (ret < 0)
+				goto free;
+		}
+
 		/* Here is a recursive call (Depth-first search) */
 		ret = collect_task(c);
 		if (ret < 0)
@@ -830,8 +837,10 @@ void pstree_switch_state(struct pstree_item *root_item, int st)
 	if (!root_item)
 		return;
 
-	if (st != TASK_DEAD)
+	if (st != TASK_DEAD) {
 		freezer_restore_state();
+		sud_resume_threads();
+	}
 
 	/*
 	 * We need to detach from all processes before waiting the init
@@ -958,6 +967,9 @@ static int collect_threads(struct pstree_item *item)
 		}
 
 		if (seccomp_collect_entry(pid, t_creds.s.seccomp_mode))
+			goto err;
+
+		if (sud_suspend_thread(pid))
 			goto err;
 
 		if (ret == TASK_STOPPED) {
@@ -1166,6 +1178,10 @@ int collect_pstree(void)
 	}
 
 	ret = seccomp_collect_entry(pid, creds.s.seccomp_mode);
+	if (ret < 0)
+		goto err;
+
+	ret = sud_suspend_thread(pid);
 	if (ret < 0)
 		goto err;
 
