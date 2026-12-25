@@ -215,6 +215,85 @@ int compel_parse_stop_signo(int pid)
 	return si.si_signo;
 }
 
+/* The same signals as in kernel/signal.c */
+#define SYNCHRONOUS_MASK                                                               \
+	(SIG_MASK(SIGSEGV) | SIG_MASK(SIGBUS) | SIG_MASK(SIGILL) | SIG_MASK(SIGTRAP) | \
+	 SIG_MASK(SIGFPE) | SIG_MASK(SIGSYS))
+
+/*
+ * Check whether one of the signals from the mask has been sent by the kernel,
+ * because the last instruction of the task has failed. Only such signals have
+ * a positive si_code.
+ */
+static int has_synchronous_signal(int pid, uint64_t mask)
+{
+	/* The name of this structure depends on libc */
+	struct {
+		uint64_t off;
+		uint32_t flags;
+		int32_t nr;
+	} args = { .nr = 1 };
+	siginfo_t si;
+	int ret;
+
+	while ((ret = ptrace(PTRACE_PEEKSIGINFO, pid, &args, &si)) > 0) {
+		if (si.si_code > 0 && SIG_IN_MASK(si.si_signo, mask))
+			return 1;
+		args.off++;
+	}
+
+	if (ret < 0)
+		pr_perror("Can't read pending signals of %d", pid);
+
+	return ret;
+}
+
+/*
+ * Let a seized task take a pending synchronous signal and interrupt it again.
+ * It doesn't execute anything in between: if the signal has a handler, the
+ * task stops at the first instruction of the handler.
+ *
+ * The caller has to wait for the last stop.
+ */
+static int deliver_synchronous_signal(int pid)
+{
+	int status, sig;
+
+	do {
+		if (ptrace(PTRACE_CONT, pid, NULL, NULL)) {
+			pr_perror("Can't resume %d to deliver a signal", pid);
+			return -1;
+		}
+
+		if (wait4(pid, &status, __WALL, NULL) != pid) {
+			pr_perror("Can't wait for %d to take a signal", pid);
+			return -1;
+		}
+
+		if (!WIFSTOPPED(status)) {
+			pr_err("Task %d hasn't stopped to take a signal, status %#x\n", pid, status);
+			return -1;
+		}
+
+		/* A task in a group stop is trapped by PTRACE_INTERRUPT first */
+	} while (status >> 16 == PTRACE_EVENT_STOP);
+
+	sig = WSTOPSIG(status);
+	pr_debug("Deliver signal %d to %d\n", sig, pid);
+
+	if (ptrace(PTRACE_INTERRUPT, pid, NULL, NULL)) {
+		pr_perror("Can't interrupt %d", pid);
+		return -1;
+	}
+
+	if (ptrace(PTRACE_CONT, pid, NULL, (void *)(unsigned long)sig)) {
+		pr_perror("Can't deliver signal %d to %d", sig, pid);
+		return -1;
+	}
+
+	return 0;
+}
+
 /*
  * This routine seizes task putting it into a special
  * state where we can manipulate the task via ptrace
@@ -229,6 +308,8 @@ int compel_wait_task(int pid, int ppid, int (*get_status)(int pid, struct seize_
 	siginfo_t si;
 	int status, nr_stopsig;
 	int ret = 0, ret2, wait_errno = 0;
+	bool delivered = false;
+	uint64_t sync_mask;
 
 	/*
 	 * It's ugly, but the ptrace API doesn't allow to distinguish
@@ -311,6 +392,35 @@ try_again:
 		if (free_status)
 			free_status(pid, ss, data);
 		goto try_again;
+	}
+
+	/*
+	 * The parasite code stops with SIGTRAP while other signals are blocked,
+	 * but when the kernel looks for a synchronous signal, it takes the first
+	 * one from the queue, even if it is blocked. So a pending one would be
+	 * delivered to the parasite. Let the task have it now.
+	 */
+	sync_mask = ss->sigpnd & ~ss->sigblk & SYNCHRONOUS_MASK;
+	if (sync_mask) {
+		ret = has_synchronous_signal(pid, sync_mask);
+		if (ret < 0)
+			goto err;
+
+		if (ret) {
+			if (deliver_synchronous_signal(pid))
+				goto err;
+
+			if (free_status)
+				free_status(pid, ss, data);
+			delivered = true;
+			goto try_again;
+		}
+	}
+
+	/* The last PTRACE_INTERRUPT has been used up, but skip_sigstop() needs one */
+	if (delivered && sig_stop(si.si_signo) && ptrace(PTRACE_INTERRUPT, pid, NULL, NULL)) {
+		pr_perror("Can't interrupt %d", pid);
+		goto err;
 	}
 
 	if (ptrace(PTRACE_SETOPTIONS, pid, NULL, COMPEL_PTRACE_OPTIONS)) {
