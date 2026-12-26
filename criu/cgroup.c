@@ -743,7 +743,7 @@ static int collect_cgroups(struct list_head *ctls)
 	int fd = -1;
 
 	list_for_each_entry(cc, ctls, l) {
-		char path[PATH_MAX], *root;
+		char path[PATH_MAX], cgns_root[PATH_MAX], *root;
 		struct cg_controller *cg;
 		struct cg_root_opt *o;
 
@@ -805,6 +805,20 @@ static int collect_cgroups(struct list_head *ctls)
 		path_pref_len = snprintf(path, PATH_MAX, "/proc/self/fd/%d", fd);
 
 		root = cc->path;
+		if (cc->cgns_prefix > 0) {
+			/*
+			 * Cgroups between the namespace root and the task may
+			 * have no tasks, but they do have properties.
+			 */
+			if (cc->cgns_prefix >= sizeof(cgns_root) || cc->cgns_prefix > strlen(cc->path)) {
+				pr_err("Invalid cgroup namespace prefix %u of %s\n", cc->cgns_prefix, cc->path);
+				close_safe(&fd);
+				return -1;
+			}
+			memcpy(cgns_root, cc->path, cc->cgns_prefix);
+			cgns_root[cc->cgns_prefix] = '\0';
+			root = cgns_root;
+		}
 		if (opts.new_global_cg_root)
 			root = opts.new_global_cg_root;
 
@@ -813,7 +827,11 @@ static int collect_cgroups(struct list_head *ctls)
 				root = o->newroot;
 		}
 
-		snprintf(path + path_pref_len, PATH_MAX - path_pref_len, "%s", root);
+		if (snprintf(path + path_pref_len, PATH_MAX - path_pref_len, "%s", root) >= PATH_MAX - path_pref_len) {
+			pr_err("Path of cgroup %s is too long\n", root);
+			close_safe(&fd);
+			return -1;
+		}
 
 		ret = ftw(path, add_cgroup, 4);
 
