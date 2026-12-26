@@ -467,6 +467,8 @@ TST_DIR		=				\
 		cgroup04			\
 		cgroupv2_00			\
 		cgroupv2_01			\
+		cgroupv2_limits			\
+		cgroupv2_limits_ns		\
 		cgroup_ifpriomap		\
 		cgroup_ignore			\
 		cgroup_stray			\

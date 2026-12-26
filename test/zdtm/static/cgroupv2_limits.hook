@@ -1,0 +1,11 @@
+#!/bin/sh
+case "$1" in --clean|--pre-restore) ;; *) exit 0 ;; esac
+# These cgroups are created exclusively by this test.
+top=/sys/fs/cgroup/zdtm-cgroupv2-limits
+rmdir $top/leaf $top/empty $top 2>/dev/null || true
+[ "$1" = "--pre-restore" ] || exit 0
+
+# Like a container manager that starts the container with a new limit.
+mkdir $top && echo 900 > $top/pids.max || exit 1
+# Without a cgroup namespace CRIU doesn't dump the parents of the task cgroup.
+[ -n "$CGROUPNS_ROOT" ] || echo "+cpu +memory +pids" > $top/cgroup.subtree_control
