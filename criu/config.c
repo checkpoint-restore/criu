@@ -1157,7 +1157,9 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 		case 1097:
 			if (!strcmp("read", optarg)) {
 				opts.pre_dump_mode = PRE_DUMP_READ;
-			} else if (strcmp("splice", optarg)) {
+			} else if (!strcmp("splice", optarg)) {
+				opts.pre_dump_mode = PRE_DUMP_SPLICE;
+			} else {
 				pr_err("Unable to parse value of --pre-dump-mode\n");
 				return 1;
 			}
