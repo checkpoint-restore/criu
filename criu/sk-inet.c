@@ -453,6 +453,18 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 		ret |= dump_opt(sk, SOL_IP, IP_PKTINFO, &ioe->pktinfo);
 		ret |= dump_opt(sk, SOL_IP, IP_TOS, &ioe->tos);
 		ret |= dump_opt(sk, SOL_IP, IP_TTL, &ioe->ttl);
+		/*
+		 * Multicast does not apply to stream sockets and the kernel
+		 * refuses IP_MULTICAST_TTL on them, so skip those. Both
+		 * options default to 1, so save them only when changed. Set
+		 * the flags here, as IPv6 sockets leave these fields at 0.
+		 */
+		if (type != SOCK_STREAM) {
+			ret |= dump_opt(sk, SOL_IP, IP_MULTICAST_TTL, &ioe->multicast_ttl);
+			ret |= dump_opt(sk, SOL_IP, IP_MULTICAST_LOOP, &ioe->multicast_loop);
+			ioe->has_multicast_ttl = ioe->multicast_ttl != 1;
+			ioe->has_multicast_loop = !ioe->multicast_loop;
+		}
 	}
 
 	/* Non-raw IPv6 sockets also accept SOL_IP options for IPv4 traffic. */
@@ -905,6 +917,10 @@ int restore_ip_opts(int sk, int family, int proto, IpOptsEntry *ioe)
 			ret |= restore_opt(sk, SOL_IP, IP_TOS, &ioe->tos);
 		if (ioe->has_ttl)
 			ret |= restore_opt(sk, SOL_IP, IP_TTL, &ioe->ttl);
+		if (ioe->has_multicast_ttl)
+			ret |= restore_opt(sk, SOL_IP, IP_MULTICAST_TTL, &ioe->multicast_ttl);
+		if (ioe->has_multicast_loop)
+			ret |= restore_opt(sk, SOL_IP, IP_MULTICAST_LOOP, &ioe->multicast_loop);
 	}
 
 	if (ioe->has_recvtos)
