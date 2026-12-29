@@ -446,6 +446,7 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_TCLASS, &ioe->tclass);
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVTCLASS, &ioe->recvtclass);
 		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVERR, &ioe->ipv6_recverr);
+		ret |= dump_opt(sk, SOL_IPV6, IPV6_RECVHOPLIMIT, &ioe->recvhoplimit);
 	} else {
 		ret |= dump_opt(sk, SOL_IP, IP_FREEBIND, &ioe->freebind);
 		ret |= dump_opt(sk, SOL_IP, IP_PKTINFO, &ioe->pktinfo);
@@ -471,6 +472,7 @@ static int dump_ip_opts(int sk, int family, int type, int proto, IpOptsEntry *io
 	ioe->has_recvtclass = !!ioe->recvtclass;
 	ioe->has_recverr = !!ioe->recverr;
 	ioe->has_ipv6_recverr = !!ioe->ipv6_recverr;
+	ioe->has_recvhoplimit = !!ioe->recvhoplimit;
 
 	return ret;
 }
@@ -891,6 +893,8 @@ int restore_ip_opts(int sk, int family, int proto, IpOptsEntry *ioe)
 			ret |= restore_opt(sk, SOL_IPV6, IPV6_RECVTCLASS, &ioe->recvtclass);
 		if (ioe->has_ipv6_recverr)
 			ret |= restore_opt(sk, SOL_IPV6, IPV6_RECVERR, &ioe->ipv6_recverr);
+		if (ioe->has_recvhoplimit)
+			ret |= restore_opt(sk, SOL_IPV6, IPV6_RECVHOPLIMIT, &ioe->recvhoplimit);
 	} else {
 		if (ioe->has_freebind)
 			ret |= restore_opt(sk, SOL_IP, IP_FREEBIND, &ioe->freebind);
