@@ -187,6 +187,8 @@ extern int prepare_userns(struct pstree_item *item);
 extern int restore_userns_binfmt_misc(struct pstree_item *item);
 extern int stop_usernsd(void);
 
+/* userns_uid() and userns_gid() return it for an id with no mapping */
+#define INVALID_ID (~0U)
 extern uid_t userns_uid(uid_t uid);
 extern gid_t userns_gid(gid_t gid);
 

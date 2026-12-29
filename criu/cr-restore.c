@@ -1748,6 +1748,10 @@ static int __restore_task_with_children(void *_arg)
 		if (!opts.stream && start_asyncd())
 			goto err;
 
+		/* The tree exists and no file is restored yet. */
+		if (dead_senders_fork())
+			goto err;
+
 		__restore_switch_stage(CR_STATE_PRE_RESTORER);
 	} else {
 		if (restore_finish_stage(task_entries, CR_STATE_FORKING) < 0)
@@ -3414,6 +3418,8 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 	if (current->parent == NULL) {
 		/* Wait when all tasks restored all files */
 		if (restore_wait_other_tasks())
+			goto err_nv;
+		if (dead_senders_reap())
 			goto err_nv;
 		if (root_ns_mask & CLONE_NEWNS && remount_readonly_mounts())
 			goto err_nv;
