@@ -4,6 +4,7 @@
 #include <linux/rtnetlink.h>
 #include <libnl3/netlink/msg.h>
 #include <unistd.h>
+#include <poll.h>
 #include <netinet/tcp.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -408,8 +409,36 @@ static int dump_one_unix_fd(int lfd, uint32_t id, const struct fd_parms *p)
 	 * accept()-ed. We handle them separately with the "icons"
 	 * (i stands for in-flight, cons -- for connections) things.
 	 */
-	if (sk->rqlen != 0 && sk->state != TCP_LISTEN) {
-		if (dump_sk_queue(lfd, id, SK_QUEUE_REAL_PID))
+	if (sk->state != TCP_LISTEN) {
+		int flags = SK_QUEUE_REAL_PID;
+		bool dump = sk->rqlen != 0;
+
+		/*
+		 * For SOCK_DGRAM the kernel reports rqlen as the length
+		 * of the head packet only, so a queue that starts with a
+		 * zero-length datagram has rqlen == 0. Poll for POLLIN
+		 * instead of peeking (recvmsg() would mark the datagram
+		 * peeked and dump_sk_queue() would skip it), and skip
+		 * when RCV_SHUTDOWN is set because unix_dgram_poll()
+		 * always reports POLLIN then even on an empty queue.
+		 */
+		if (sk->type == SOCK_DGRAM) {
+			flags |= SK_QUEUE_DGRAM;
+			if (!dump && !(sk->shutdown & SK_SHUTDOWN__READ)) {
+				struct pollfd pfd = {
+					.fd = lfd,
+					.events = POLLIN,
+				};
+				int ret = poll(&pfd, 1, 0);
+
+				if (ret < 0) {
+					pr_perror("poll() failed");
+					goto err;
+				}
+				dump = ret > 0 && (pfd.revents & POLLIN);
+			}
+		}
+		if (dump && dump_sk_queue(lfd, id, flags))
 			goto err;
 	}
 

@@ -4,6 +4,7 @@
 extern struct collect_image_info sk_queues_cinfo;
 
 #define SK_QUEUE_REAL_PID      0x1 /* scm creds contains a real pid */
+#define SK_QUEUE_DGRAM	       0x2 /* the socket is SOCK_DGRAM */
 extern int dump_sk_queue(int sock_fd, int sock_id, int flags);
 extern int sk_queue_post_actions(void);
 extern int restore_sk_queue(int fd, unsigned int peer_id);
