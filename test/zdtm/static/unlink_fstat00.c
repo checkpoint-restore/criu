@@ -143,6 +143,20 @@ int main(int argc, char **argv)
 		fail("u(g)id changed: uid=%d(%d), gid=%d(%d)", fst.st_uid, uid, fst.st_gid, gid);
 		goto failed;
 	}
+#ifndef UNLINK_FSTAT041
+	/*
+	 * The old name must stay free. A restore that failed after linking
+	 * the ghost file to it must not leave that link behind.
+	 */
+	if (access(filename, F_OK) == 0) {
+		fail("%s exists after restore", filename);
+		goto failed;
+	}
+	if (errno != ENOENT) {
+		pr_perror("can't check %s after restore", filename);
+		goto failed;
+	}
+#endif
 
 	if (lseek(fd, 0, SEEK_SET) != 0) {
 		pr_perror("can't reposition to 0");

@@ -823,41 +823,55 @@ int prepare_remaps(void)
 	return ret;
 }
 
-static int clean_one_remap(struct remap_info *ri)
+static int remap_clean_path(struct reg_file_info *rfi, char *ns_path, char *path, size_t size)
 {
-	struct file_remap *remap = ri->rfi->remap;
-	int mnt_id, ret;
 	struct mount_info *mi;
-	char path[PATH_MAX], *rel_path;
-
-	if (remap->rpath[0] == 0)
-		return 0;
+	char *rel_path;
 
 	if (!(root_ns_mask & CLONE_NEWNS)) {
-		snprintf(path, sizeof(path), "/%s", remap->rpath);
-		goto nomntns;
+		if (snprintf(path, size, "/%s", ns_path) >= size) {
+			pr_err("Remap path %s is too long\n", ns_path);
+			return -1;
+		}
+		return 0;
 	}
 
-	mnt_id = ri->rfi->rfe->mnt_id; /* rirfirfe %) */
-	mi = lookup_mnt_id(mnt_id);
+	mi = lookup_mnt_id(rfi->rfe->mnt_id);
 	if (!mi) {
-		pr_err("The %d mount is not found for ghost\n", mnt_id);
+		pr_err("The %d mount is not found for remap\n", rfi->rfe->mnt_id);
 		return -1;
 	}
 
-	rel_path = get_relative_path(remap->rpath, mi->ns_mountpoint);
+	rel_path = get_relative_path(ns_path, mi->ns_mountpoint);
 	if (!rel_path) {
-		pr_err("Can't get path %s relative to %s\n", remap->rpath, mi->ns_mountpoint);
+		pr_err("Can't get path %s relative to %s\n", ns_path, mi->ns_mountpoint);
 		return -1;
 	}
 
-	snprintf(path, sizeof(path), "%s%s%s", service_mountpoint(mi), strlen(rel_path) ? "/" : "", rel_path);
+	if (snprintf(path, size, "%s%s%s", service_mountpoint(mi), strlen(rel_path) ? "/" : "", rel_path) >= size) {
+		pr_err("Remap path %s is too long\n", ns_path);
+		return -1;
+	}
 
 	/* We get here while in service mntns */
 	if (try_remount_writable(mi, false))
 		return -1;
 
-nomntns:
+	return 0;
+}
+
+static int clean_one_remap(struct remap_info *ri)
+{
+	struct file_remap *remap = ri->rfi->remap;
+	char path[PATH_MAX];
+	int ret;
+
+	if (remap->rpath[0] == 0)
+		return 0;
+
+	if (remap_clean_path(ri->rfi, remap->rpath, path, sizeof(path)))
+		return -1;
+
 	pr_info("Unlink remap %s\n", path);
 
 	if (remap->is_dir)
@@ -875,12 +889,54 @@ nomntns:
 	return 0;
 }
 
+/*
+ * Remove the links open_path() left because the restore failed. Otherwise
+ * the next restore of the same images fails to create them.
+ */
+static int clean_remap_links(struct reg_file_info *rfi)
+{
+	char ns_path[PATH_MAX], path[PATH_MAX];
+	int i, level, ret = 0;
+
+	for (i = 0; i < RFI_LINK_MAX; i++) {
+		level = rfi->remap_link_level[i];
+		if (level < 0)
+			continue;
+
+		if (snprintf(ns_path, sizeof(ns_path), "%s%s", rfi->path,
+			     i == RFI_LINK_FAKE ? ".cr_link" : "") >= sizeof(ns_path)) {
+			pr_err("Remap link path %s is too long\n", rfi->path);
+			ret = -1;
+			continue;
+		}
+		if (remap_clean_path(rfi, ns_path, path, sizeof(path))) {
+			ret = -1;
+			continue;
+		}
+
+		pr_info("Unlink remap link %s\n", path);
+		if (unlink(path) && errno != ENOENT) {
+			pr_perror("Couldn't unlink remap link %s", path);
+			ret = -1;
+			continue;
+		}
+
+		if (rm_parent_dirs(AT_FDCWD, path, level))
+			ret = -1;
+		rfi->remap_link_level[i] = -1;
+	}
+
+	return ret;
+}
+
 int try_clean_remaps(bool only_ghosts)
 {
 	struct remap_info *ri;
 	int ret = 0;
 
 	list_for_each_entry(ri, &remaps, list) {
+		ret |= clean_remap_links(ri->rfi);
+
 		if (ri->rpe->remap_type == REMAP_TYPE__GHOST)
 			ret |= clean_one_remap(ri);
 		else if (only_ghosts)
@@ -2055,9 +2111,10 @@ out:
  * retried.
  */
 
-static int rfi_remap(struct reg_file_info *rfi, int *level)
+static int rfi_remap(struct reg_file_info *rfi, char *rfi_path, int link, int *level)
 {
 	struct mount_info *mi, *rmi, *tmi;
+	struct stat st;
 	char _path[PATH_MAX], *path = _path;
 	char _rpath[PATH_MAX], *rpath = _rpath;
 	int mntns_root;
@@ -2065,7 +2122,7 @@ static int rfi_remap(struct reg_file_info *rfi, int *level)
 	if (rfi->rfe->mnt_id == -1) {
 		/* Know nothing about mountpoints */
 		mntns_root = mntns_get_root_by_mnt_id(-1);
-		path = rfi->path;
+		path = rfi_path;
 		rpath = rfi->remap->rpath;
 		goto out_root;
 	}
@@ -2077,7 +2134,7 @@ static int rfi_remap(struct reg_file_info *rfi, int *level)
 	if (rfi->rfe->mnt_id == rfi->remap->rmnt_id) {
 		/* Both links on the same mount point */
 		tmi = mi;
-		path = rfi->path;
+		path = rfi_path;
 		rpath = rfi->remap->rpath;
 		goto out;
 	}
@@ -2098,7 +2155,7 @@ static int rfi_remap(struct reg_file_info *rfi, int *level)
 	BUG_ON(tmi->s_dev != mi->s_dev);
 
 	/* Calculate paths on the device (root mount) */
-	convert_path_from_another_mp(rfi->path, path, sizeof(_path), mi, tmi);
+	convert_path_from_another_mp(rfi_path, path, sizeof(_path), mi, tmi);
 	convert_path_from_another_mp(rfi->remap->rpath, rpath, sizeof(_rpath), rmi, tmi);
 
 out:
@@ -2110,13 +2167,31 @@ out:
 
 	pr_debug("%d: Link %s -> %s\n", tmi->mnt_id, rpath, path);
 out_root:
+	/*
+	 * Record the link before we create it, so that try_clean_remaps()
+	 * removes it even if we are killed inside linkat(). Check first that
+	 * the name is free, so that the record never points at a file that is
+	 * not ours.
+	 */
+	if (fstatat(mntns_root, path, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+		pr_debug("%s is taken\n", path);
+		errno = EEXIST;
+		return 1;
+	}
+	if (errno != ENOENT) {
+		pr_perror("Can't stat %s", path);
+		return -1;
+	}
+
 	*level = make_parent_dirs_if_need(mntns_root, path);
 	if (*level < 0)
 		return -1;
+	rfi->remap_link_level[link] = *level;
 
 	if (linkat_hard(mntns_root, rpath, mntns_root, path, rfi->remap->uid, rfi->remap->gid, 0) < 0) {
 		int errno_saved = errno;
 
+		rfi->remap_link_level[link] = -1;
 		if (!rm_parent_dirs(mntns_root, path, *level) && errno_saved == EEXIST) {
 			errno = errno_saved;
 			return 1;
@@ -2195,13 +2270,17 @@ static bool validate_file(const int fd, const struct stat *fd_status, const stru
 	return true;
 }
 
-int open_path(struct file_desc *d, int (*open_cb)(int mntns_root, struct reg_file_info *, void *), void *arg)
+int open_path(struct file_desc *d,
+	      int (*open_cb)(int mntns_root, struct reg_file_info *,
+			     const char *, void *),
+	      void *arg)
 {
 	int tmp = -1, mntns_root, level = 0;
 	struct reg_file_info *rfi;
-	char *orig_path = NULL;
-	char path[PATH_MAX];
+	char _path[PATH_MAX], *path = _path;
 	int inh_fd = -1;
+	int link = -1;
+	size_t len;
 	int ret;
 
 	if (inherited_fd(d, &tmp))
@@ -2219,12 +2298,20 @@ int open_path(struct file_desc *d, int (*open_cb)(int mntns_root, struct reg_fil
 			 * descriptors can be used here.
 			 */
 			mntns_root = open_pid_proc(getpid());
-			snprintf(path, sizeof(path), "fd/%d", tmp);
-			orig_path = rfi->path;
-			rfi->path = path;
+			snprintf(_path, sizeof(_path), "fd/%d", tmp);
 			goto ext;
 		}
 		pr_warn("External file %s has no --inherit-fd mapping on restore\n", rfi->rfe->name);
+	}
+
+	/*
+	 * The rfi is shared between restoring tasks, so work on a local copy
+	 * of the path instead of changing rfi->path.
+	 */
+	len = __strlcpy(_path, rfi->path, sizeof(_path));
+	if (len >= sizeof(_path)) {
+		pr_err("Path %s is too long\n", rfi->path);
+		return -1;
 	}
 
 	if (rfi->remap) {
@@ -2239,11 +2326,8 @@ int open_path(struct file_desc *d, int (*open_cb)(int mntns_root, struct reg_fil
 			 * FIXME Can't make directory under new name.
 			 * Will have to open it under the ghost one :(
 			 */
-			orig_path = rfi->path;
-			rfi->path = rfi->remap->rpath;
-		} else if ((ret = rfi_remap(rfi, &level)) == 1) {
-			static char tmp_path[PATH_MAX];
-
+			path = rfi->remap->rpath;
+		} else if ((ret = rfi_remap(rfi, path, RFI_LINK_PATH, &level)) == 1) {
 			/*
 			 * The file whose name we're trying to create
 			 * exists. Need to pick some other one, we're
@@ -2254,26 +2338,37 @@ int open_path(struct file_desc *d, int (*open_cb)(int mntns_root, struct reg_fil
 			 * its silly-rename doesn't care, why should we?
 			 */
 
-			orig_path = rfi->path;
-			rfi->path = tmp_path;
-			snprintf(tmp_path, sizeof(tmp_path), "%s.cr_link", orig_path);
-			pr_debug("Fake %s -> %s link\n", rfi->remap->rpath, rfi->path);
+			if (snprintf(_path + len, sizeof(_path) - len,
+				     ".cr_link") >= sizeof(_path) - len) {
+				pr_err("Fake link name for %s is too long\n",
+				       rfi->path);
+				goto err;
+			}
+			pr_debug("Fake %s -> %s link\n", rfi->remap->rpath, path);
 
-			if (rfi_remap(rfi, &level)) {
+			if (rfi_remap(rfi, path, RFI_LINK_FAKE, &level)) {
 				pr_perror("Can't create even fake link!");
 				goto err;
 			}
+			link = RFI_LINK_FAKE;
 		} else if (ret < 0) {
-			pr_perror("Can't link %s -> %s", rfi->remap->rpath, rfi->path);
+			pr_perror("Can't link %s -> %s", rfi->remap->rpath, path);
 			goto err;
+		} else {
+			link = RFI_LINK_PATH;
+		}
+
+		if (fault_injected(FI_RESTORE_LINKED_REMAP)) {
+			pr_info("fault: Abort with the remap linked to %s\n", path);
+			kill(getpid(), SIGKILL);
 		}
 	}
 
 	mntns_root = mntns_get_root_by_mnt_id(rfi->rfe->mnt_id);
 ext:
-	tmp = open_cb(mntns_root, rfi, arg);
+	tmp = open_cb(mntns_root, rfi, path, arg);
 	if (tmp < 0) {
-		pr_perror("Can't open file %s", rfi->path);
+		pr_perror("Can't open file %s", path);
 		close_safe(&inh_fd);
 		goto err;
 	}
@@ -2302,15 +2397,16 @@ ext:
 			if (curr_mode != saved_mode) {
 				pr_err("File %s has bad mode 0%o (expect 0%o)\n"
 				       "File r/w/x checks can be skipped with the --skip-file-rwx-check option\n",
-				       rfi->path, (int)curr_mode, saved_mode);
+				       rfi->rfe->ext ? rfi->rfe->name : rfi->path,
+				       (int)curr_mode, saved_mode);
 				goto err;
 			}
 		}
 
 		/*
-		 * This is only visible in the current process, so
-		 * change w/o locks. Other tasks sharing the same
-		 * file will get one via unix sockets.
+		 * The rfi is shared between restoring tasks, so this
+		 * is seen by all of them. Setting it w/o locks is fine:
+		 * at worst another task checks the same file again.
 		 */
 		rfi->size_mode_checked = true;
 	}
@@ -2322,19 +2418,18 @@ ext:
 			if (mi && try_remount_writable(mi, true))
 				goto err;
 
-			pr_debug("Unlink: %d:%s\n", rfi->rfe->mnt_id, rfi->path);
-			if (unlinkat(mntns_root, rfi->path, 0)) {
+			pr_debug("Unlink: %d:%s\n", rfi->rfe->mnt_id, path);
+			if (unlinkat(mntns_root, path, 0)) {
 				pr_perror("Failed to unlink the remap file");
 				goto err;
 			}
-			if (rm_parent_dirs(mntns_root, rfi->path, level))
+			rfi->remap_link_level[link] = -1;
+			if (rm_parent_dirs(mntns_root, path, level))
 				goto err;
 		}
 
 		mutex_unlock(remap_open_lock);
 	}
-	if (orig_path)
-		rfi->path = orig_path;
 
 	if (restore_fown(tmp, rfi->rfe->fown)) {
 		close(tmp);
@@ -2349,7 +2444,8 @@ err:
 	return -1;
 }
 
-int do_open_reg_noseek_flags(int ns_root_fd, struct reg_file_info *rfi, void *arg)
+int do_open_reg_noseek_flags(int ns_root_fd, struct reg_file_info *rfi,
+			     const char *path, void *arg)
 {
 	u32 flags = *(u32 *)arg;
 	int fd;
@@ -2357,25 +2453,28 @@ int do_open_reg_noseek_flags(int ns_root_fd, struct reg_file_info *rfi, void *ar
 	/* unnamed temporary files are restored as ghost files */
 	flags &= ~O_TMPFILE;
 
-	fd = openat(ns_root_fd, rfi->path, flags);
+	fd = openat(ns_root_fd, path, flags);
 	if (fd < 0) {
-		pr_perror("Can't open file %s on restore", rfi->path);
+		pr_perror("Can't open file %s on restore", path);
 		return fd;
 	}
 
 	return fd;
 }
 
-static int do_open_reg_noseek(int ns_root_fd, struct reg_file_info *rfi, void *arg)
+static int do_open_reg_noseek(int ns_root_fd, struct reg_file_info *rfi,
+			      const char *path, void *arg)
 {
-	return do_open_reg_noseek_flags(ns_root_fd, rfi, &rfi->rfe->flags);
+	return do_open_reg_noseek_flags(ns_root_fd, rfi, path,
+					&rfi->rfe->flags);
 }
 
-static int do_open_reg(int ns_root_fd, struct reg_file_info *rfi, void *arg)
+static int do_open_reg(int ns_root_fd, struct reg_file_info *rfi,
+		       const char *path, void *arg)
 {
 	int fd;
 
-	fd = do_open_reg_noseek(ns_root_fd, rfi, arg);
+	fd = do_open_reg_noseek(ns_root_fd, rfi, path, arg);
 	if (fd < 0)
 		return fd;
 
@@ -2609,15 +2708,18 @@ static int collect_one_regfile(void *o, ProtobufCMessage *base, struct cr_img *i
 {
 	struct reg_file_info *rfi = o;
 	static char dot[] = ".";
+	int n;
 
 	rfi->rfe = pb_msg(base, RegFileEntry);
 	/* change "/foo" into "foo" and "/" into "." */
 	if (rfi->rfe->name[1] == '\0')
-		rfi->path = dot;
+		rfi_set_path(rfi, dot);
 	else
-		rfi->path = rfi->rfe->name + 1;
+		rfi_set_path(rfi, rfi->rfe->name + 1);
 	rfi->remap = NULL;
 	rfi->size_mode_checked = false;
+	for (n = 0; n < RFI_LINK_MAX; n++)
+		rfi->remap_link_level[n] = -1;
 
 	pr_info("Collected [%s] ID %#x\n", rfi->path, rfi->rfe->id);
 	return file_desc_add(&rfi->d, rfi->rfe->id, &reg_desc_ops);
