@@ -687,7 +687,7 @@ static int restore_one_alive_task(int pid, CoreEntry *core)
 	if (prepare_fds(current))
 		return -1;
 
-	if (prepare_file_locks(pid))
+	if (prepare_file_locks(pid, ta))
 		return -1;
 
 	if (open_vmas(current))
@@ -3585,6 +3585,7 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 		}
 	}
 	RST_MEM_FIXUP_PPTR(task_args->inotify_fds);
+	RST_MEM_FIXUP_PPTR(task_args->posix_locks);
 
 	task_args->compatible_mode = core_is_compat(core);
 	/*

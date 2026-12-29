@@ -2424,6 +2424,51 @@ static int restore_madv_guard_regions(struct task_restore_args *args)
 }
 
 /*
+ * POSIX locks belong to the fd table and are dropped when any fd of the same
+ * inode is closed in it. Tasks may share the table (CLONE_FILES), so this has
+ * to run after CR_STATE_RESTORE completes: by then every task has closed the
+ * fds it used for mappings, the exe link and so on.
+ */
+static int restore_posix_locks(struct task_restore_args *args)
+{
+	unsigned int i;
+
+	for (i = 0; i < args->posix_locks_n; i++) {
+		struct restore_posix_lock *lock = &args->posix_locks[i];
+		struct flock flk;
+		long ret;
+
+		memset(&flk, 0, sizeof(flk));
+		flk.l_whence = SEEK_SET;
+		flk.l_start = lock->start;
+		flk.l_len = lock->len;
+		flk.l_pid = lock->pid;
+		flk.l_type = lock->type;
+
+		pr_info("(posix)type: %d, pid: %d, fd: %d, start: %" PRIx64 ", len: %" PRIx64 "\n",
+			lock->type, lock->pid, lock->fd, lock->start, lock->len);
+
+		/* Don't wait for a lock taken by somebody outside of the tree. */
+#if BITS_PER_LONG == 32
+		/*
+		 * With _FILE_OFFSET_BITS=64, F_SETLK and struct flock are the
+		 * 64-bit ones, which only fcntl64() takes.
+		 */
+		BUILD_BUG_ON(sizeof(flk.l_start) != 8);
+		ret = sys_fcntl64(lock->fd, F_SETLK, (long)&flk);
+#else
+		ret = sys_fcntl(lock->fd, F_SETLK, (long)&flk);
+#endif
+		if (ret < 0) {
+			pr_err("Can not set posix lock on fd %d: %ld\n", lock->fd, ret);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+/*
  * The main routine to restore task via sigreturn.
  * This one is very special, we never return there
  * but use sigreturn facility to restore core registers
@@ -2924,6 +2969,9 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	pr_info("%ld: Restored\n", sys_getpid());
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE);
+
+	if (restore_posix_locks(args) < 0)
+		goto core_restore_end;
 
 	if (wait_helpers(args) < 0)
 		goto core_restore_end;

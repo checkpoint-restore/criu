@@ -65,7 +65,8 @@ extern struct list_head file_lock_list;
 extern struct file_lock *alloc_file_lock(void);
 extern void free_file_locks(void);
 
-extern int prepare_file_locks(int pid);
+struct task_restore_args;
+extern int prepare_file_locks(int pid, struct task_restore_args *ta);
 extern struct collect_image_info file_locks_cinfo;
 
 struct pid;
