@@ -223,6 +223,25 @@ err:
 	return exit_code;
 }
 
+static int dump_tcp_inq(int fd, TcpOptsEntry *toe)
+{
+	socklen_t len = sizeof(toe->inq);
+
+	if (getsockopt(fd, SOL_TCP, TCP_INQ, &toe->inq, &len)) {
+		if (errno == ENOPROTOOPT)
+			return 0;
+		pr_perror("Can't get TCP_INQ");
+		return -1;
+	}
+	if (len != sizeof(toe->inq)) {
+		pr_err("Unexpected TCP_INQ length: %u\n", len);
+		return -1;
+	}
+
+	toe->has_inq = !!toe->inq;
+	return 0;
+}
+
 int dump_tcp_opts(int fd, TcpOptsEntry *toe)
 {
 	int ret = 0;
@@ -232,6 +251,7 @@ int dump_tcp_opts(int fd, TcpOptsEntry *toe)
 	ret |= dump_opt(fd, SOL_TCP, TCP_KEEPCNT, &toe->keepcnt);
 	ret |= dump_opt(fd, SOL_TCP, TCP_KEEPIDLE, &toe->keepidle);
 	ret |= dump_opt(fd, SOL_TCP, TCP_KEEPINTVL, &toe->keepintvl);
+	ret |= dump_tcp_inq(fd, toe);
 
 	toe->has_nodelay = !!toe->nodelay;
 	toe->has_cork = !!toe->cork;
@@ -451,6 +471,8 @@ int restore_tcp_opts(int sk, TcpOptsEntry *toe)
 		ret |= restore_opt(sk, SOL_TCP, TCP_KEEPIDLE, &toe->keepidle);
 	if (toe->has_keepintvl)
 		ret |= restore_opt(sk, SOL_TCP, TCP_KEEPINTVL, &toe->keepintvl);
+	if (toe->has_inq)
+		ret |= restore_opt(sk, SOL_TCP, TCP_INQ, &toe->inq);
 
 	return ret;
 }

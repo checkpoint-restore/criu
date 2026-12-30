@@ -16,6 +16,10 @@
 #define TCP_REPAIR_OPTIONS 22
 #endif
 
+#ifndef TCP_INQ
+#define TCP_INQ 36
+#endif
+
 #ifndef IP_HDRINCL
 #define IP_HDRINCL 3
 #endif
