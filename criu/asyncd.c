@@ -1,11 +1,13 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <signal.h>
 #include <errno.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sched.h>
+#include <sys/prctl.h>
 
 #include "namespaces.h"
 #include "fdstore.h"
@@ -13,6 +15,7 @@
 #include "util.h"
 #include "rst_info.h"
 #include "asyncd.h"
+#include "servicefd.h"
 #include "common/compiler.h"
 
 static void *asyncd_thread(void *arg)
@@ -77,6 +80,8 @@ static int get_avail_cpus(void)
 	return sysconf(_SC_NPROCESSORS_ONLN);
 }
 
+static pid_t asyncd_parent_pid;
+
 static int asyncd(int sk)
 {
 	pthread_t threads[ASYNC_THREAD_NR_MAX];
@@ -85,6 +90,36 @@ static int asyncd(int sk)
 
 	if (nr_threads < 1)
 		nr_threads = 1;
+
+	/*
+	 * Tie asyncd's lifetime to the restored root task so that if the root
+	 * is SIGKILLed (OOM, fault 4, coordinator abort) before stop_asyncd()
+	 * runs, the kernel kills asyncd and its worker threads too. Compare
+	 * against the pre-fork parent PID to close the fork-to-prctl race.
+	 */
+	if (prctl(PR_SET_PDEATHSIG, SIGKILL)) {
+		pr_perror("async: prctl(PR_SET_PDEATHSIG)");
+		return 1;
+	}
+	if (getppid() != asyncd_parent_pid)
+		return 1;
+
+	/*
+	 * Detach from the root task's PGID/SID so a killed asyncd briefly
+	 * waiting to be reaped by init cannot keep the restored root PID busy
+	 * and trigger EEXIST on an immediate retry.
+	 */
+	if (setsid() < 0) {
+		pr_perror("async: setsid");
+		return 1;
+	}
+
+	/*
+	 * asyncd never uses fdstore. Drop the inherited socket so it does not
+	 * keep its own peer end alive.
+	 */
+	if (close_service_fd(FDSTORE_SK_OFF))
+		return 1;
 
 	for (i = 0; i < nr_threads; i++) {
 		if (pthread_create(&threads[i], NULL, asyncd_thread, (void *)(long)sk)) {
@@ -150,6 +185,7 @@ int start_asyncd(void)
 {
 	int sk, id;
 
+	asyncd_parent_pid = getpid();
 	sk = start_unix_cred_daemon(&asyncd_pid, asyncd, false);
 	if (sk < 0) {
 		pr_err("failed to start asyncd\n");
