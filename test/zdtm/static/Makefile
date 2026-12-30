@@ -53,6 +53,7 @@ TST_NOFILE	:=				\
 		socket6_icmp			\
 		sk-freebind			\
 		sk-freebind-false		\
+		sk-freebind-ipv4		\
 		socket_udplite			\
 		socket_aio			\
 		socket_close_data		\
