@@ -2354,6 +2354,9 @@ static int prepare_cgroup_thread_sfd(void)
 {
 	int sk;
 
+	if (opts.manage_cgroups == CG_MODE_IGNORE)
+		return 0;
+
 	sk = start_unix_cred_daemon(&cgroupd_pid, cgroupd, true);
 	if (sk < 0) {
 		pr_err("failed to start cgroupd\n");
