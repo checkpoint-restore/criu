@@ -2,6 +2,7 @@
 #include <sys/types.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <limits.h>
 
 #include "zdtmtst.h"
 
@@ -9,9 +10,19 @@ const char *test_doc = "Check that different tcp socket options are restored";
 const char *test_author = "Juntong Deng <juntong.deng@outlook.com>";
 
 #ifdef ZDTM_VAL_ZERO
-#define TCP_OPT_VAL 0
+#define TCP_OPT_VAL	     0
+#define TCP_USER_TIMEOUT_VAL 0
 #else
 #define TCP_OPT_VAL 1
+#ifdef ZDTM_VAL_MAX
+#define TCP_USER_TIMEOUT_VAL INT_MAX
+#else
+/*
+ * Some kernels store TCP_USER_TIMEOUT in jiffies, so use a value
+ * that converts back to milliseconds exactly for any HZ.
+ */
+#define TCP_USER_TIMEOUT_VAL 120000
+#endif
 #endif
 
 #ifndef SOL_TCP
@@ -27,6 +38,7 @@ struct sk_opt {
 struct sk_opt tcp_sk_opts[] = {
 	{ SOL_TCP, TCP_CORK, TCP_OPT_VAL },
 	{ SOL_TCP, TCP_NODELAY, TCP_OPT_VAL },
+	{ SOL_TCP, TCP_USER_TIMEOUT, TCP_USER_TIMEOUT_VAL },
 };
 
 struct sk_conf {
@@ -34,6 +46,7 @@ struct sk_conf {
 	int type;
 	int protocol;
 	int sk;
+	unsigned int user_timeout;
 } sk_confs[] = {
 	{ AF_INET, SOCK_STREAM, IPPROTO_TCP },
 	{ AF_INET6, SOCK_STREAM, IPPROTO_TCP },
@@ -44,7 +57,8 @@ int main(int argc, char **argv)
 	struct sk_opt *opts = tcp_sk_opts;
 	int n_opts = ARRAY_SIZE(tcp_sk_opts);
 	int exit_code = 1;
-	int i, j, val;
+	int i, j;
+	unsigned int val, expected;
 	socklen_t len;
 
 	test_init(argc, argv);
@@ -66,6 +80,13 @@ int main(int argc, char **argv)
 				goto close;
 			}
 		}
+
+		/* Older kernels can round INT_MAX milliseconds up past INT_MAX. */
+		len = sizeof(sk_confs[i].user_timeout);
+		if (getsockopt(sk_confs[i].sk, SOL_TCP, TCP_USER_TIMEOUT, &sk_confs[i].user_timeout, &len)) {
+			pr_perror("getsockopt(TCP_USER_TIMEOUT) failed");
+			goto close;
+		}
 	}
 
 	test_daemon();
@@ -79,9 +100,10 @@ int main(int argc, char **argv)
 				goto close;
 			}
 
-			if (val != opts[j].val) {
-				fail("Unexpected value socket(%d,%d,%d) opts(%d,%d)", sk_confs[i].domain,
-				     sk_confs[i].type, sk_confs[i].protocol, opts[j].level, opts[j].opt);
+			expected = opts[j].opt == TCP_USER_TIMEOUT ? sk_confs[i].user_timeout : opts[j].val;
+			if (val != expected) {
+				fail("Unexpected value socket(%d,%d,%d) opts(%d,%d): %u != %u", sk_confs[i].domain,
+				     sk_confs[i].type, sk_confs[i].protocol, opts[j].level, opts[j].opt, val, expected);
 				goto close;
 			}
 		}
