@@ -924,7 +924,8 @@ class coredump_generator:
                 page_mem = self._get_page(pid, page_no)
 
                 if f is not None:
-                    page = f.read(PAGESIZE)
+                    # The file may end in the middle of the page
+                    page = f.read(PAGESIZE).ljust(PAGESIZE, b"\0")
 
                 if page_mem is not None:
                     # Page from pages.img has higher priority
