@@ -49,6 +49,7 @@ void core_entry_free(CoreEntry *core)
 		xfree(core->thread_core->creds->groups);
 		xfree(core->thread_core->comm);
 		xfree(core->thread_core->rseq_entry);
+		xfree(core->thread_core->sud);
 		free_signal_queue(core->thread_core->signals_p);
 	}
 	arch_free_thread_info(core);
@@ -1047,6 +1048,31 @@ static int prepare_pstree_rseqs(void)
 	return 0;
 }
 
+static int prepare_pstree_suds(void)
+{
+	struct pstree_item *item;
+
+	for_each_pstree_item(item) {
+		struct __ptrace_sud_config *suds;
+		size_t sz = sizeof(*suds) * item->nr_threads;
+
+		if (!task_alive(item))
+			continue;
+
+		suds = shmalloc(sz);
+		if (!suds) {
+			pr_err("prepare_pstree_suds shmalloc(%zu) failed\n", sz);
+			return -1;
+		}
+
+		memset(suds, 0, sz);
+
+		rsti(item)->suds = suds;
+	}
+
+	return 0;
+}
+
 int prepare_pstree(void)
 {
 	int ret;
@@ -1120,6 +1146,9 @@ int prepare_pstree(void)
 		 * way to transfer that data to the main CRIU process.
 		 */
 		ret = prepare_pstree_rseqs();
+	if (!ret)
+		/* The same goes for the Syscall User Dispatch configs. */
+		ret = prepare_pstree_suds();
 
 	return ret;
 }

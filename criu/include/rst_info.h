@@ -37,6 +37,8 @@ struct rst_rseq {
 	uint64_t rseq_cs_pointer;
 };
 
+struct __ptrace_sud_config;
+
 #ifndef ARCH_RST_INFO
 struct rst_arch_info {
 };
@@ -85,6 +87,8 @@ struct rst_info {
 	bool has_old_seccomp_filter;
 
 	struct rst_rseq *rseqe;
+	/* Syscall User Dispatch configs of all threads */
+	struct __ptrace_sud_config *suds;
 
 	futex_t shstk_enable;
 	futex_t shstk_unlock;

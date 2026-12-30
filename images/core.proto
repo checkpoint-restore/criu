@@ -95,6 +95,13 @@ message thread_sas_entry {
 	required uint32			ss_flags	= 3;
 }
 
+message thread_sud_entry {
+	required uint32			mode		= 1;
+	required uint64			offset		= 2 [(criu).hex = true];
+	required uint64			len		= 3 [(criu).hex = true];
+	required uint64			selector	= 4 [(criu).hex = true];
+}
+
 message thread_core_entry {
 	required uint64			futex_rla	= 1;
 	required uint32			futex_rla_len	= 2;
@@ -117,6 +124,7 @@ message thread_core_entry {
 	optional uint32			cg_set		= 16;
 	optional uint64			timerslack_ns	= 17;
 	optional uint32			personality	= 18 [(criu).hex = true];
+	optional thread_sud_entry	sud		= 19;
 }
 
 message task_rlimits_entry {

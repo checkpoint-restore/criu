@@ -824,6 +824,15 @@ static int check_ptrace_get_rseq_conf(void)
 	return 0;
 }
 
+static int check_ptrace_sud_config(void)
+{
+	if (!kdat.has_ptrace_sud_config) {
+		pr_warn("ptrace(PTRACE_GET_SYSCALL_USER_DISPATCH_CONFIG) isn't supported. C/R of processes which are using Syscall User Dispatch won't work.\n");
+		return -1;
+	}
+	return 0;
+}
+
 static int check_mem_dirty_track(void)
 {
 	if (!kdat.has_dirty_track) {
@@ -1734,6 +1743,7 @@ int cr_check(void)
 		ret |= check_move_mount_set_group();
 		ret |= check_openat2();
 		ret |= check_ptrace_get_rseq_conf();
+		ret |= check_ptrace_sud_config();
 		ret |= check_ipv6_freebind();
 		ret |= check_pagemap_scan();
 		ret |= check_overlayfs_maps();
@@ -1893,6 +1903,7 @@ static struct feature_list feature_list[] = {
 	{ "move_mount_set_group", check_move_mount_set_group },
 	{ "openat2", check_openat2 },
 	{ "get_rseq_conf", check_ptrace_get_rseq_conf },
+	{ "syscall_user_dispatch", check_ptrace_sud_config },
 	{ "ipv6_freebind", check_ipv6_freebind },
 	{ "pagemap_scan", check_pagemap_scan },
 	{ "timer_cr_ids", check_timer_cr_ids },

@@ -37,6 +37,7 @@ TST_NOFILE	:=				\
 		timerfd				\
 		timerfd_abs_disarmed		\
 		timerslack_ns			\
+		syscall_user_dispatch		\
 		unbound_sock			\
 		sched_prio00			\
 		sched_policy00			\
@@ -230,6 +231,7 @@ TST_NOFILE	:=				\
 		stopped12			\
 		stopped03			\
 		stopped04			\
+		stopped_sigsegv			\
 		rtc				\
 		clean_mntns			\
 		mntns_rw_ro_rw			\
@@ -692,6 +694,7 @@ sigaltstack:		LDLIBS += -pthread
 seccomp_filter_tsync:	LDLIBS += -pthread
 seccomp_filter_threads:	LDLIBS += -pthread
 timerslack_ns:		LDLIBS += -pthread
+syscall_user_dispatch:	LDLIBS += -pthread
 personality00:		LDLIBS += -pthread
 shm:			CFLAGS += -DNEW_IPC_NS
 msgque:			CFLAGS += -DNEW_IPC_NS
@@ -752,6 +755,7 @@ selinux02:		CFLAGS += -DUSING_SOCKCREATE
 stopped01:		CFLAGS += -DZDTM_STOPPED_KILL
 stopped02:		CFLAGS += -DZDTM_STOPPED_TKILL
 stopped12:		CFLAGS += -DZDTM_STOPPED_KILL -DZDTM_STOPPED_TKILL
+stopped_sigsegv:	LDLIBS += -pthread
 clone_fs:		LDLIBS += -pthread
 # As generating dependencies won't work without proper includes,
 # we have to explicitly specify both .o and .d for this case:

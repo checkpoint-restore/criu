@@ -1059,6 +1059,27 @@ out:
 	return ret;
 }
 
+static int kerndat_has_ptrace_sud_config(void)
+{
+	struct __ptrace_sud_config config;
+	pid_t pid;
+
+	pid = fork_and_ptrace_attach(NULL);
+	if (pid < 0)
+		return -1;
+
+	if (ptrace(PTRACE_GET_SYSCALL_USER_DISPATCH_CONFIG, pid, sizeof(config), &config)) {
+		pr_info("ptrace(PTRACE_GET_SYSCALL_USER_DISPATCH_CONFIG) is not supported\n");
+		kdat.has_ptrace_sud_config = false;
+	} else {
+		kdat.has_ptrace_sud_config = true;
+	}
+
+	kill(pid, SIGKILL);
+	waitpid(pid, NULL, 0);
+	return 0;
+}
+
 int kerndat_sockopt_buf_lock(void)
 {
 	int exit_code = -1;
@@ -2211,6 +2232,10 @@ int kerndat_init(void)
 	}
 	if (!ret && (kerndat_has_ptrace_get_rseq_conf() < 0)) {
 		pr_err("kerndat_has_ptrace_get_rseq_conf failed when initializing kerndat.\n");
+		ret = -1;
+	}
+	if (!ret && kerndat_has_ptrace_sud_config()) {
+		pr_err("kerndat_has_ptrace_sud_config failed when initializing kerndat.\n");
 		ret = -1;
 	}
 	if (!ret && (kerndat_has_ipv6_freebind() < 0)) {
