@@ -897,8 +897,6 @@ int restore_ip_opts(int sk, int family, int proto, IpOptsEntry *ioe)
 		if (ioe->has_ipv6_recverr)
 			ret |= restore_opt(sk, SOL_IPV6, IPV6_RECVERR, &ioe->ipv6_recverr);
 	} else {
-		if (ioe->has_freebind)
-			ret |= restore_opt(sk, SOL_IP, IP_FREEBIND, &ioe->freebind);
 		if (ioe->has_pktinfo)
 			ret |= restore_opt(sk, SOL_IP, IP_PKTINFO, &ioe->pktinfo);
 		if (ioe->has_tos)
@@ -984,6 +982,12 @@ static int open_inet_sk(struct file_desc *d, int *new_fd)
 		goto err;
 	if (restore_opt(sk, SOL_SOCKET, SO_REUSEPORT, &yes))
 		goto err;
+
+	/* Both inet_bind() and libsoccr need IP_FREEBIND to bind a nonlocal IPv4 address. */
+	if (ie->family == AF_INET && ie->ip_opts && ie->ip_opts->has_freebind) {
+		if (restore_opt(sk, SOL_IP, IP_FREEBIND, &ie->ip_opts->freebind))
+			goto err;
+	}
 
 	if (tcp_connection(ie)) {
 		if (!opts.tcp_established_ok && !opts.tcp_close) {
