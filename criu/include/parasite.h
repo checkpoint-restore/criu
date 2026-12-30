@@ -11,6 +11,7 @@
 #include <signal.h>
 
 #include "linux/rseq.h"
+#include "prctl.h"
 
 #include "image.h"
 #include "util-pie.h"
@@ -186,6 +187,8 @@ struct parasite_dump_thread {
 	int pdeath_sig;
 	unsigned long timerslack_ns;
 	u32 personality;
+	/* negative if the kernel or the CPU doesn't have the control */
+	int spec_ctrl[CR_SPEC_CTRL_NR];
 	char comm[TASK_COMM_LEN];
 	struct parasite_dump_creds creds[0];
 };

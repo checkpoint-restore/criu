@@ -714,6 +714,35 @@ static int dump_task_ids(struct pstree_item *item, const struct cr_imgset *cr_im
 	return pb_write_one(img_from_set(cr_imgset, CR_FD_IDS), item->ids, PB_IDS);
 }
 
+/*
+ * Save only the controls the task can change itself. The others come
+ * from the CPU or a boot option, so there is nothing to restore.
+ */
+static void dump_spec_ctrl(int pid, ThreadCoreEntry *tc, const struct parasite_dump_thread *ti)
+{
+	protobuf_c_boolean *has[CR_SPEC_CTRL_NR] = {
+		&tc->has_spec_store_bypass,
+		&tc->has_spec_indirect_branch,
+		&tc->has_spec_l1d_flush,
+	};
+	uint32_t *val[CR_SPEC_CTRL_NR] = {
+		&tc->spec_store_bypass,
+		&tc->spec_indirect_branch,
+		&tc->spec_l1d_flush,
+	};
+	int i;
+
+	for (i = 0; i < CR_SPEC_CTRL_NR; i++) {
+		int v = ti->spec_ctrl[i];
+
+		if (v < 0 || !(v & PR_SPEC_PRCTL))
+			continue;
+		*has[i] = true;
+		*val[i] = v;
+		pr_info("%d has speculation control %d: %#x\n", pid, i, v);
+	}
+}
+
 int dump_thread_core(int pid, CoreEntry *core, const struct parasite_dump_thread *ti)
 
 {
@@ -746,6 +775,7 @@ int dump_thread_core(int pid, CoreEntry *core, const struct parasite_dump_thread
 		tc->personality = ti->personality;
 		tc->has_personality = true;
 		pr_info("%d has personality 0x%x\n", pid, ti->personality);
+		dump_spec_ctrl(pid, tc, ti);
 		tc->comm = xstrdup(ti->comm);
 		if (tc->comm == NULL)
 			return -1;

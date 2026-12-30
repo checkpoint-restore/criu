@@ -3371,6 +3371,16 @@ static void *restorer_munmap_addr(CoreEntry *core, void *restorer_blob)
 void arch_rsti_init(struct pstree_item *p) __attribute__((weak));
 void arch_rsti_init(struct pstree_item *p) {}
 
+static void prep_spec_ctrl(struct thread_restore_args *ta, ThreadCoreEntry *tc)
+{
+	ta->has_spec_ctrl[PR_SPEC_STORE_BYPASS] = tc->has_spec_store_bypass;
+	ta->spec_ctrl[PR_SPEC_STORE_BYPASS] = tc->spec_store_bypass;
+	ta->has_spec_ctrl[PR_SPEC_INDIRECT_BRANCH] = tc->has_spec_indirect_branch;
+	ta->spec_ctrl[PR_SPEC_INDIRECT_BRANCH] = tc->spec_indirect_branch;
+	ta->has_spec_ctrl[PR_SPEC_L1D_FLUSH] = tc->has_spec_l1d_flush;
+	ta->spec_ctrl[PR_SPEC_L1D_FLUSH] = tc->spec_l1d_flush;
+}
+
 static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, unsigned long alen, CoreEntry *core)
 {
 	void *mem = MAP_FAILED;
@@ -3696,6 +3706,8 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 			thread_args[i].personality = tcore->thread_core->personality;
 			nr_has_personality++;
 		}
+
+		prep_spec_ctrl(&thread_args[i], tcore->thread_core);
 
 		ret = prep_sched_info(&thread_args[i].sp, tcore->thread_core);
 		if (ret)

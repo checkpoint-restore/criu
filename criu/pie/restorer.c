@@ -765,6 +765,47 @@ static int restore_personality(struct thread_restore_args *args)
 	return 0;
 }
 
+/*
+ * Put back the Spectre mitigations the thread turned on with prctl().
+ * This has to run after the threads are cloned, because a new thread
+ * inherits them, and before seccomp: the filter may block prctl(), and
+ * on old kernels it also turns the store bypass mitigation on.
+ */
+static int restore_spec_ctrl(struct thread_restore_args *args)
+{
+	int i;
+
+	for (i = 0; i < CR_SPEC_CTRL_NR; i++) {
+		unsigned long want = args->spec_ctrl[i] & CR_SPEC_CTRL_STATE;
+		long cur, ret;
+
+		if (!args->has_spec_ctrl[i])
+			continue;
+
+		cur = sys_prctl(PR_GET_SPECULATION_CTRL, i, 0, 0, 0);
+		if (cur < 0 || !(cur & PR_SPEC_PRCTL)) {
+			pr_warn("Speculation control %d of %d can't be set per task here (%ld), it was %#x\n", i,
+				args->pid, cur, args->spec_ctrl[i]);
+			continue;
+		}
+		if ((cur & CR_SPEC_CTRL_STATE) == want)
+			continue;
+
+		ret = sys_prctl(PR_SET_SPECULATION_CTRL, i, want, 0, 0);
+		if (ret == -EPERM && i != PR_SPEC_L1D_FLUSH && want == PR_SPEC_ENABLE) {
+			pr_warn("Speculation control %d of %d stays %#lx, it was %#x\n", i, args->pid, cur,
+				args->spec_ctrl[i]);
+			continue;
+		}
+		if (ret) {
+			pr_err("Unable to set speculation control %d of %d to %#lx: %ld\n", i, args->pid, want, ret);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
 static void noinline rst_sigreturn(unsigned long new_sp, struct rt_sigframe *sigframe)
 {
 	ARCH_RT_SIGRETURN_RST(new_sp, sigframe);
@@ -930,6 +971,9 @@ __visible long __export_restore_thread(struct thread_restore_args *args)
 		goto core_restore_end;
 
 	if (restore_personality(args))
+		goto core_restore_end;
+
+	if (restore_spec_ctrl(args))
 		goto core_restore_end;
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);
@@ -3021,6 +3065,9 @@ __visible long __export_restore_task(struct task_restore_args *args)
 		goto core_restore_end;
 
 	if (restore_personality(args->t))
+		goto core_restore_end;
+
+	if (restore_spec_ctrl(args->t))
 		goto core_restore_end;
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);
