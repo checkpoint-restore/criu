@@ -55,6 +55,24 @@
 #define NEED_UFFD_API_FEATURES \
 	(UFFD_FEATURE_EVENT_FORK | UFFD_FEATURE_EVENT_REMAP | UFFD_FEATURE_EVENT_UNMAP | UFFD_FEATURE_EVENT_REMOVE)
 
+/*
+ * Not in older kernel headers. With KILL_ON_CLOSE armed, the kernel kills
+ * the restored tasks if their uffd is closed before all lazy pages have
+ * been delivered, instead of letting them run on zero pages.
+ */
+#ifndef UFFD_FEATURE_KILL_ON_CLOSE
+#define UFFD_FEATURE_KILL_ON_CLOSE (1 << 19)
+#endif
+
+#ifndef UFFDIO_SET_MODE
+struct uffdio_set_mode {
+	__u64 enable;
+	__u64 disable;
+};
+#define _UFFDIO_SET_MODE (0x0A)
+#define UFFDIO_SET_MODE	 _IOW(UFFDIO, _UFFDIO_SET_MODE, struct uffdio_set_mode)
+#endif
+
 #define LAZY_PAGES_SOCK_NAME "lazy-pages.socket"
 
 #define LAZY_PAGES_RESTORE_FINISHED 0x52535446 /* ReSTore Finished */
@@ -254,6 +272,34 @@ bool uffd_noncooperative(void)
 	return (kdat.uffd_features & features) == features;
 }
 
+static bool uffd_kill_on_close(void)
+{
+	return kdat.uffd_features & UFFD_FEATURE_KILL_ON_CLOSE;
+}
+
+/*
+ * All pages of this task have been delivered: closing its uffd is safe now,
+ * so the kernel must not kill the task when the uffd is released.
+ */
+static int uffd_disarm(struct lazy_pages_info *lpi)
+{
+	struct uffdio_set_mode mode = { .disable = UFFD_FEATURE_KILL_ON_CLOSE };
+
+	if (!uffd_kill_on_close() || lpi->exited)
+		return 0;
+
+	if (ioctl(lpi->lpfd.fd, UFFDIO_SET_MODE, &mode)) {
+		/* The task has already exited, nothing to kill */
+		if (errno == ESRCH)
+			return 0;
+		lp_perror(lpi, "Unable to disarm kill-on-close");
+		return -1;
+	}
+
+	lp_debug(lpi, "kill-on-close disarmed\n");
+	return 0;
+}
+
 static int uffd_api_ioctl(void *arg, int fd, pid_t pid)
 {
 	struct uffdio_api *uffdio_api = arg;
@@ -308,6 +354,15 @@ int setup_uffd(int pid, struct task_restore_args *task_args)
 		task_args->uffd = -1;
 		return 0;
 	}
+
+	/*
+	 * Arm kill-on-close from the start. The uffd is only closed for good
+	 * when every copy is closed: the lazy-pages daemon disarms it after
+	 * it has delivered all pages. If the daemon dies before that, the
+	 * kernel kills the task instead of giving it zero pages.
+	 */
+	if (uffd_kill_on_close())
+		features |= UFFD_FEATURE_KILL_ON_CLOSE;
 
 	/*
 	 * Open userfaulfd FD which is passed to the restorer blob and
@@ -1285,6 +1340,9 @@ static int handle_requests(int epollfd, struct epoll_event **events, int nr_fds)
 
 			/* Keep lpi until all in-flight replies are read. */
 			if (list_empty(&lpi->reqs) && !lpi->pr.nr_in_flight) {
+				ret = uffd_disarm(lpi);
+				if (ret < 0)
+					goto out;
 				lazy_pages_summary(lpi);
 				list_del(&lpi->l);
 				lpi_put(lpi);
