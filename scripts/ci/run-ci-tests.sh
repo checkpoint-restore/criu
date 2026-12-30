@@ -432,6 +432,7 @@ run_non_shardable_tests() {
 	./test/zdtm.py run -t zdtm/transition/pidfd_store_sk --rpc --pre 2 # pidfd based pid reuse detection
 
 	./test/zdtm.py run -t zdtm/static/socket-tcp-local --norst
+	./test/zdtm.py run -t zdtm/static/sve00 --norst
 
 	ip net add test
 	./test/zdtm.py run -t zdtm/static/env00 -f h --join-ns

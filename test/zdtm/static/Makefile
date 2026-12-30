@@ -24,6 +24,7 @@ TST_NOFILE	:=				\
 		fpu01				\
 		fpu02				\
 		fpu03				\
+		sve00				\
 		arm-neon00			\
 		futex				\
 		futex-rl			\
