@@ -1369,8 +1369,16 @@ int check_options(void)
 		}
 	}
 
+	if (opts.mode == CR_PRE_DUMP && !opts.track_mem) {
+		pr_info("Enforcing memory tracking for pre-dump.\n");
+		opts.track_mem = true;
+	}
+
 	if (opts.track_mem && !kdat.has_dirty_track) {
-		pr_err("Tracking memory is not available. Consider omitting --track-mem option.\n");
+		if (opts.mode == CR_PRE_DUMP)
+			pr_err("Pre-dump needs memory tracking, which is not available on this kernel.\n");
+		else
+			pr_err("Tracking memory is not available. Consider omitting --track-mem option.\n");
 		return 1;
 	}
 
