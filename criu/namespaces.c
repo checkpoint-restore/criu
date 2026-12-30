@@ -60,10 +60,10 @@ int check_namespace_opts(void)
 	return 0;
 }
 
-static int check_int_str(char *str)
+static int check_uint_str(char *str, unsigned long long max)
 {
 	char *endptr;
-	long val;
+	unsigned long long val;
 
 	if (str == NULL)
 		return 0;
@@ -73,9 +73,14 @@ static int check_int_str(char *str)
 		return 0;
 	}
 
-	errno = EINVAL;
-	val = strtol(str, &endptr, 10);
-	if ((errno == ERANGE) || (endptr == str) || (*endptr != '\0') || (val < 0) || (val > 65535)) {
+	if (*str < '0' || *str > '9') {
+		str = NULL;
+		return -1;
+	}
+
+	errno = 0;
+	val = strtoull(str, &endptr, 10);
+	if ((errno == ERANGE) || (endptr == str) || (*endptr != '\0') || (val > max)) {
 		str = NULL;
 		return -1;
 	}
@@ -86,10 +91,11 @@ static int check_int_str(char *str)
 
 static int check_ns_file(char *ns_file)
 {
-	int pid, ret, proc_dir;
+	int ret, proc_dir;
+	pid_t pid;
 
-	if (!check_int_str(ns_file)) {
-		pid = atoi(ns_file);
+	if (!check_uint_str(ns_file, INT_MAX)) {
+		pid = strtol(ns_file, NULL, 10);
 		if (pid <= 0) {
 			pr_err("Invalid join_ns pid %s\n", ns_file);
 			return -1;
@@ -129,7 +135,7 @@ static int set_user_extra_opts(struct join_ns *jn, char *extra_opts)
 		gid = aux + 1;
 	}
 
-	if (check_int_str(uid) || check_int_str(gid))
+	if (check_uint_str(uid, UINT_MAX - 1) || check_uint_str(gid, UINT_MAX - 1))
 		return -1;
 
 	jn->extra_opts.user_extra.uid = uid;

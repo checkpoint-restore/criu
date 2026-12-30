@@ -145,6 +145,13 @@ expect_good_arg -v4
 expect_good_arg --close 99
 expect_good_arg --port 20000
 expect_good_arg --timeout 5
+expect_good_arg --join-ns user:/proc/self/ns/user,65535,65535
+expect_good_arg --join-ns user:/proc/self/ns/user,70000,70000
+expect_good_arg --join-ns user:/proc/self/ns/user,4294967294,4294967294
+expect_bad_arg --join-ns user:/proc/self/ns/user,4294967295,4294967295
+expect_bad_arg --join-ns user:/proc/self/ns/user,-1,70000
+expect_bad_arg --join-ns net:-1
+expect_bad_arg --join-ns net:4294967296
 
 # A property list must not end after a ','. criu parses --cgroup-props
 # before it looks for the task, so a PID above pid_max is enough here.
