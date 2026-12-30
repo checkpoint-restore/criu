@@ -307,6 +307,7 @@ run_non_shardable_tests() {
 		./test/zdtm.py run -t zdtm/static/compress_pages00 --page-server --tls --compress
 		./test/zdtm.py run -t zdtm/static/compress_pages00 --page-server-socket --tls --compress
 		./test/zdtm.py run -t zdtm/static/compress_pages00 --page-server-socket --rpc --compress
+		./test/zdtm.py run -t zdtm/static/compress_pages00 --page-server-socket --rpc --tls --compress
 	else
 		echo "Skipping lazy-pages compression tests"
 	fi
