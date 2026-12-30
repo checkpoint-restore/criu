@@ -233,6 +233,9 @@ static void try_use_tsync(struct seccomp_entry *leader, struct pstree_item *item
 		for (j = 0; j < leader->nr_chains; j++) {
 			BUG_ON((!chain_a || !chain_b));
 
+			if (chain_a->filter.flags != chain_b->filter.flags)
+				return;
+
 			if (chain_a->filter.filter.len != chain_b->filter.filter.len)
 				return;
 
@@ -418,7 +421,7 @@ int seccomp_prepare_threads(struct pstree_item *item, struct task_restore_args *
 	for (i = 0; i < item->nr_threads; i++) {
 		ThreadCoreEntry *thread_core = item->core[i]->thread_core;
 		struct thread_restore_args *args = &args_array[i];
-		SeccompFilter *sf;
+		SeccompFilter *sf, **order;
 
 		args->seccomp_mode = SECCOMP_MODE_DISABLED;
 		args->seccomp_filters_pos = 0;
@@ -477,10 +480,21 @@ int seccomp_prepare_threads(struct pstree_item *item, struct task_restore_args *
 		args->seccomp_filters_data =
 			(void *)args->seccomp_filters + nr_filters * sizeof(struct thread_seccomp_filter);
 
+		order = xmalloc(nr_filters * sizeof(*order));
+		if (!order)
+			return -ENOMEM;
+
 		sf = seccomp_img_entry->seccomp_filters[thread_core->seccomp_filter];
+		for (j = nr_filters; j > 0; j--) {
+			order[j - 1] = sf;
+			if (sf->has_prev)
+				sf = seccomp_img_entry->seccomp_filters[sf->prev];
+		}
+
 		for (j = off = 0; j < nr_filters; j++) {
 			struct thread_seccomp_filter *f = &args->seccomp_filters[j];
 
+			sf = order[j];
 			f->sock_fprog.len = sf->filter.len / sizeof(struct sock_filter);
 			f->sock_fprog.filter = args->seccomp_filters_data + off;
 			f->flags = sf->flags;
@@ -488,8 +502,8 @@ int seccomp_prepare_threads(struct pstree_item *item, struct task_restore_args *
 			memcpy(f->sock_fprog.filter, sf->filter.data, sf->filter.len);
 
 			off += sf->filter.len;
-			sf = seccomp_img_entry->seccomp_filters[sf->prev];
 		}
+		xfree(order);
 	}
 
 	free_seccomp_filters();
