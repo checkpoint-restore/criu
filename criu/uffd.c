@@ -125,6 +125,7 @@ static struct lazy_pages_info *lpi_init(void)
 	INIT_LIST_HEAD(&lpi->iovs);
 	INIT_LIST_HEAD(&lpi->reqs);
 	INIT_LIST_HEAD(&lpi->l);
+	lpi->lpfd.fd = -1;
 	lpi->lpfd.read_event = handle_uffd_event;
 	lpi->xfer_len = DEFAULT_XFER_LEN;
 	lpi->ref_cnt = 1;
@@ -167,7 +168,7 @@ static void lpi_fini(struct lazy_pages_info *lpi)
 		return;
 	xfree(lpi->buf);
 	free_iovs(lpi);
-	if (lpi->lpfd.fd > 0)
+	if (!lpi->exited && lpi->lpfd.fd >= 0)
 		close(lpi->lpfd.fd);
 	if (lpi->parent) {
 		page_read_free_cache(&lpi->pr);
@@ -1091,14 +1092,17 @@ static int handle_fork(struct lazy_pages_info *parent_lpi, struct uffd_msg *msg)
 	lp_debug(parent_lpi, "FORK: child with ufd=%d\n", uffd);
 
 	lpi = lpi_init();
-	if (!lpi)
+	if (!lpi) {
+		close(uffd);
 		return -1;
+	}
+
+	lpi->lpfd.fd = uffd;
 
 	if (copy_iovs(parent_lpi, lpi))
 		goto out;
 
 	lpi->pid = parent_lpi->pid;
-	lpi->lpfd.fd = uffd;
 	lpi->parent = parent_lpi->parent ? parent_lpi->parent : parent_lpi;
 	lpi->copied_pages = lpi->parent->copied_pages;
 	lpi->total_pages = lpi->parent->total_pages;
