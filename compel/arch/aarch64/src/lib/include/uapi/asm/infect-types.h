@@ -36,6 +36,14 @@ struct user_fpregs_struct {
 };
 typedef struct user_fpregs_struct user_fpregs_struct_t;
 
+#define ARCH_HAS_SVE
+
+/* The longest vectors are 2048 bits, which is 16 quadwords */
+typedef union {
+	struct user_sve_header hdr;
+	__u8 data[SVE_PT_SIZE(16, SVE_PT_REGS_SVE)];
+} sve_regs_t;
+
 #define __compel_arch_fetch_thread_area(tid, th) 0
 #define compel_arch_fetch_thread_area(tctl)	 0
 #define compel_arch_get_tls_task(ctl, tls)

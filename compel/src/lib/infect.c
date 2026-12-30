@@ -571,6 +571,12 @@ static int restore_thread_ctx(int pid, struct thread_ctx *ctx, bool restore_ext_
 	if (restore_ext_regs && compel_set_task_ext_regs(pid, &ctx->ext_regs))
 		ret = -1;
 
+#ifdef ARCH_HAS_SVE
+	/* The kernel drops these registers on each syscall */
+	if (compel_set_task_sve(pid, &ctx->sve))
+		ret = -1;
+#endif
+
 	if (ptrace(PTRACE_SETSIGMASK, pid, sizeof(k_rtsigset_t), &ctx->sigmask)) {
 		pr_perror("Can't block signals");
 		ret = -1;
@@ -1263,6 +1269,11 @@ static int prepare_thread(int pid, struct thread_ctx *ctx, bool handle_rseq)
 		pr_perror("Can't obtain registers (pid: %d)", pid);
 		return -1;
 	}
+
+#ifdef ARCH_HAS_SVE
+	if (compel_get_task_sve(pid, &ctx->sve))
+		return -1;
+#endif
 
 	if (handle_rseq && parasite_thread_rseq(pid, ctx)) {
 		pr_err("Can't handle rseq (pid: %d)\n", pid);

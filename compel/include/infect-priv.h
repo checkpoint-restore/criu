@@ -12,6 +12,9 @@ struct thread_ctx {
 	tls_t tls;
 #endif
 	user_fpregs_struct_t ext_regs;
+#ifdef ARCH_HAS_SVE
+	sve_regs_t sve;
+#endif
 };
 
 /* parasite control block */
@@ -72,6 +75,10 @@ extern int compel_get_task_regs(pid_t pid, user_regs_struct_t *regs, user_fpregs
 				void *arg, unsigned long flags);
 extern int compel_set_task_ext_regs(pid_t pid, user_fpregs_struct_t *ext_regs);
 extern int compel_set_task_gcs_regs(pid_t pid, user_fpregs_struct_t *ext_regs);
+#ifdef ARCH_HAS_SVE
+extern int compel_get_task_sve(pid_t pid, sve_regs_t *sve);
+extern int compel_set_task_sve(pid_t pid, sve_regs_t *sve);
+#endif
 extern int arch_fetch_sas(struct parasite_ctl *ctl, struct rt_sigframe *s);
 extern int sigreturn_prep_regs_plain(struct rt_sigframe *sigframe, user_regs_struct_t *regs,
 				     user_fpregs_struct_t *fpregs);

@@ -176,6 +176,66 @@ int compel_set_task_gcs_regs(pid_t pid, user_fpregs_struct_t *ext_regs)
 	return 0;
 }
 
+int compel_get_task_sve(pid_t pid, sve_regs_t *sve)
+{
+	struct iovec iov = { .iov_base = sve, .iov_len = sizeof(*sve) };
+	struct user_fpsimd_state fp;
+	int i;
+
+	memset(&sve->hdr, 0, sizeof(sve->hdr));
+
+	if (!(getauxval(AT_HWCAP) & HWCAP_SVE))
+		return 0;
+
+	if (ptrace(PTRACE_GETREGSET, pid, NT_ARM_SVE, &iov)) {
+		pr_perror("Can't get SVE registers for %d", pid);
+		return -1;
+	}
+
+	if (sve->hdr.size > sizeof(*sve)) {
+		pr_err("SVE registers of %d are too big: %u\n", pid, sve->hdr.size);
+		return -1;
+	}
+
+	if ((sve->hdr.flags & SVE_PT_REGS_MASK) != SVE_PT_REGS_SVE)
+		return 0;
+
+	iov.iov_base = &fp;
+	iov.iov_len = sizeof(fp);
+	if (ptrace(PTRACE_GETREGSET, pid, NT_PRFPREG, &iov)) {
+		pr_perror("Can't get FPU registers for %d", pid);
+		return -1;
+	}
+
+	/*
+	 * Linux 6.2 - 6.8 can return stale SVE registers for a task in
+	 * a syscall. The FPU registers are always right, so compare them.
+	 */
+	for (i = 0; i < 32; i++) {
+		if (memcmp(sve->data + SVE_PT_REGS_OFFSET + i * sve->hdr.vl, &fp.vregs[i], sizeof(fp.vregs[i]))) {
+			sve->hdr.flags = SVE_PT_REGS_FPSIMD;
+			break;
+		}
+	}
+
+	return 0;
+}
+
+int compel_set_task_sve(pid_t pid, sve_regs_t *sve)
+{
+	struct iovec iov = { .iov_base = sve, .iov_len = sve->hdr.size };
+
+	if ((sve->hdr.flags & SVE_PT_REGS_MASK) != SVE_PT_REGS_SVE)
+		return 0;
+
+	if (ptrace(PTRACE_SETREGSET, pid, NT_ARM_SVE, &iov)) {
+		pr_perror("Can't set SVE registers for %d", pid);
+		return -1;
+	}
+
+	return 0;
+}
+
 int compel_syscall(struct parasite_ctl *ctl, int nr, long *ret, unsigned long arg1, unsigned long arg2,
 		   unsigned long arg3, unsigned long arg4, unsigned long arg5, unsigned long arg6)
 {
