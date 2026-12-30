@@ -30,6 +30,7 @@
 #include "sk-inet.h"
 #include "sockets.h"
 #include "tty.h"
+#include "util.h"
 #include "version.h"
 #include "plugin.h"
 
@@ -417,7 +418,7 @@ static int pre_parse(int argc, char **argv, bool *usage_error, bool *no_default_
 			 */
 			*cfg_file = argv[i + 1];
 			*no_default_config = true;
-		} else if (strstr(argv[i], "--config=") != NULL) {
+		} else if (strstartswith(argv[i], "--config=")) {
 			*cfg_file = argv[i] + strlen("--config=");
 			*no_default_config = true;
 		}

@@ -146,6 +146,11 @@ expect_good_arg --close 99
 expect_good_arg --port 20000
 expect_good_arg --timeout 5
 
+# Only the config file supplies "version". A log filename containing
+# --config= must not override the selected file.
+$CRIU --config /dev/stdin -o run--config=demo.log <<<version || exit 1
+$CRIU --config=/dev/stdin -o run--config=demo.log <<<version || exit 1
+
 # A property list must not end after a ','. criu parses --cgroup-props
 # before it looks for the task, so a PID above pid_max is enough here.
 cgroup_props_errors() {
