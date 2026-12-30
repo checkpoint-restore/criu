@@ -40,9 +40,10 @@ for SNAP in $(seq 1 $NRSNAP); do
 	sleep $SPAUSE
 	mkdir "$IMGDIR/$SNAP/"
 	if [ $SNAP -eq 1 ] ; then
-		# First pre-dump
+		# The command line must override the configured pre-dump mode.
+		echo "pre-dump-mode read" > "$IMGDIR/pre-dump.conf" || fail "Can't write config"
 		cmd="pre-dump"
-		args="--track-mem -R"
+		args="--track-mem -R --config $IMGDIR/pre-dump.conf --pre-dump-mode splice"
 	elif [ $SNAP -eq $NRSNAP ]; then
 		# Last dump
 		cmd="dump"
@@ -66,6 +67,12 @@ for SNAP in $(seq 1 $NRSNAP); do
 		wait $PS_PID
 	fi
 done
+
+python3 -c '
+import sys
+from pycriu import images, rpc
+sys.exit(images.load(sys.stdin.buffer)["entries"][0]["pre_dump_mode"] != rpc.SPLICE)
+' < "$IMGDIR/1/inventory.img" || fail "--pre-dump-mode splice did not override read"
 
 echo "Restoring"
 ${CRIU} restore -D "${IMGDIR}/$NRSNAP/" -o restore.log -d -v4 || fail "Fail to restore server"
