@@ -91,6 +91,8 @@ int main(int argc, char **argv)
 			if (!strcmp(de->d_name, ".."))
 				continue;
 			pr_err("%s\n", de->d_name);
+			closedir(d);
+			return 1;
 		}
 		closedir(d);
 
