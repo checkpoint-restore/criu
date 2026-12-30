@@ -84,6 +84,7 @@ int restore_gpregs(struct rt_sigframe *f, UserS390RegsEntry *r);
 int restore_nonsigframe_gpregs(UserS390RegsEntry *r);
 
 unsigned long sys_shmat(int shmid, const void *shmaddr, int shmflg);
+long sys_shmctl(int shmid, int cmd, void *buf);
 unsigned long sys_mmap(void *addr, unsigned long len, unsigned long prot, unsigned long flags, unsigned long fd,
 		       unsigned long offset);
 

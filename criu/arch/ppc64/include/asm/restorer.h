@@ -106,6 +106,7 @@ static inline void restore_tls(tls_t *ptls)
  * Defined in arch/ppc64/syscall-common-ppc64.S
  */
 unsigned long sys_shmat(int shmid, const void *shmaddr, int shmflg);
+long sys_shmctl(int shmid, int cmd, void *buf);
 
 static inline void *alloc_compat_syscall_stack(void)
 {

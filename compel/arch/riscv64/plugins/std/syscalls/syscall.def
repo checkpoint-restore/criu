@@ -27,6 +27,7 @@ mremap				216	163	(unsigned long addr, unsigned long old_len, unsigned long new_
 mincore				232	219	(void *addr, unsigned long size, unsigned char *vec)
 madvise				233	220	(unsigned long start, size_t len, int behavior)
 shmat				196	305	(int shmid, void *shmaddr, int shmflag)
+shmctl				195	308	(int shmid, int cmd, void *buf)
 pause				1061	29	(void)
 nanosleep			101	162	(struct timespec *req, struct timespec *rem)
 getitimer			102	105	(int which, const struct itimerval *val)

@@ -34,3 +34,8 @@ unsigned long sys_shmat(int shmid, const void *shmaddr, int shmflg)
 
 	return raddr;
 }
+
+long sys_shmctl(int shmid, int cmd, void *buf)
+{
+	return sys_ipc(24 /* SHMCTL */, shmid, cmd, 0, buf, 0);
+}

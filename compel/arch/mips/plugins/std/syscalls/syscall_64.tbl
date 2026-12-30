@@ -23,6 +23,7 @@ __NR_mremap			5024		sys_mremap		(unsigned long addr, unsigned long old_len, unsi
 __NR_mincore			5026		sys_mincore		(void *addr, unsigned long size, unsigned char *vec)
 __NR_madvise			5027		sys_madvise		(unsigned long start, size_t len, int behavior)
 __NR_shmat			5029		sys_shmat		(int shmid, void *shmaddr, int shmflag)
+__NR_shmctl			5030		sys_shmctl		(int shmid, int cmd, void *buf)
 __NR_dup2			5032		sys_dup2		(int oldfd, int newfd)
 __NR_nanosleep			5034		sys_nanosleep		(struct timespec *req, struct timespec *rem)
 __NR_getitimer			5035		sys_getitimer		(int which, const struct itimerval *val)

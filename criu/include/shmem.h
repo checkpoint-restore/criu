@@ -1,6 +1,8 @@
 #ifndef __CR_SHMEM_H__
 #define __CR_SHMEM_H__
 
+#include <stdbool.h>
+
 #include "int.h"
 #include "common/lock.h"
 #include "images/vma.pb-c.h"
@@ -9,7 +11,8 @@
 struct vma_area;
 
 extern int collect_shmem(int pid, struct vma_area *vma);
-extern int collect_sysv_shmem(unsigned long shmid, unsigned long size);
+extern int collect_sysv_shmem(unsigned long shmid, unsigned long size, bool rmid);
+extern int collect_sysv_shmem_rmids(int **ids, unsigned int *nr);
 extern int cr_dump_shmem(void);
 extern int add_shmem_area(pid_t pid, VmaEntry *vma, pmc_t *pmc);
 extern int fixup_sysv_shmems(void);
