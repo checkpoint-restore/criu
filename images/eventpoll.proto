@@ -14,6 +14,9 @@ message eventpoll_tfd_entry {
 	optional uint32		dev	= 5;
 	optional uint64		inode	= 6;
 	optional uint64		pos	= 7;
+
+	/* the original fd if it was closed, tfd is another fd of the same file */
+	optional uint32		closed_tfd = 8;
 }
 
 message eventpoll_file_entry {

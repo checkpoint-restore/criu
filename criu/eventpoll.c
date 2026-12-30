@@ -142,24 +142,31 @@ int flush_eventpoll_dinfo_queue(void)
 				.tfd = tfde->tfd,
 				.toff = dinfo->toff[i].off,
 			};
-			struct kid_elem *t = kid_lookup_epoll_tfd(&fd_tree, &ke, &slot);
-			if (!t) {
+			struct kid_elem *elem;
+
+			if (syscall(SYS_kcmp, dinfo->pid, dinfo->pid, KCMP_EPOLL_TFD, tfde->tfd, &slot) == 0)
+				continue;
+
+			elem = kid_lookup_epoll_tfd(&fd_tree, &ke, &slot);
+			if (!elem) {
 				pr_debug("kid_lookup_epoll: no match pid %d efd %d tfd %d toff %u\n", dinfo->pid,
 					 dinfo->efd, tfde->tfd, dinfo->toff[i].off);
 				goto err;
 			}
 
 			pr_debug("kid_lookup_epoll: rbsearch match pid %d efd %d tfd %d toff %u -> %d\n", dinfo->pid,
-				 dinfo->efd, tfde->tfd, dinfo->toff[i].off, t->idx);
+				 dinfo->efd, tfde->tfd, dinfo->toff[i].off, elem->idx);
 
 			/* Make sure the pid matches */
-			if (t->pid != dinfo->pid) {
+			if (elem->pid != dinfo->pid) {
 				pr_debug("kid_lookup_epoll: pid mismatch %d %d efd %d tfd %d toff %u\n", dinfo->pid,
-					 t->pid, dinfo->efd, tfde->tfd, dinfo->toff[i].off);
+					 elem->pid, dinfo->efd, tfde->tfd, dinfo->toff[i].off);
 				goto err;
 			}
 
-			tfde->tfd = t->idx;
+			tfde->has_closed_tfd = true;
+			tfde->closed_tfd = tfde->tfd;
+			tfde->tfd = elem->idx;
 		}
 
 		pr_info_eventpoll("Dumping ", e);
@@ -405,15 +412,38 @@ static int epoll_not_ready_tfd(EventpollTfdEntry *tdefe)
 	return 0;
 }
 
+static int epoll_add_closed_tfd(int fd, EventpollTfdEntry *tdefe, struct epoll_event *event)
+{
+	int tmp = tdefe->closed_tfd, ret;
+
+	/* If the original number is busy, use the next one which isn't in epoll */
+	do {
+		tmp = fcntl(tdefe->tfd, F_DUPFD, tmp);
+		if (tmp < 0)
+			return -1;
+
+		ret = epoll_ctl(fd, EPOLL_CTL_ADD, tmp, event);
+		close(tmp);
+		tmp++;
+	} while (ret && errno == EEXIST);
+
+	return ret;
+}
+
 static int eventpoll_retore_tfd(int fd, int id, EventpollTfdEntry *tdefe)
 {
 	struct epoll_event event;
+	int ret;
 
 	pr_info_eventpoll_tfd("Restore ", id, tdefe);
 
 	event.events = tdefe->events;
 	event.data.u64 = tdefe->data;
-	if (epoll_ctl(fd, EPOLL_CTL_ADD, tdefe->tfd, &event)) {
+	if (tdefe->has_closed_tfd)
+		ret = epoll_add_closed_tfd(fd, tdefe, &event);
+	else
+		ret = epoll_ctl(fd, EPOLL_CTL_ADD, tdefe->tfd, &event);
+	if (ret) {
 		pr_perror("Can't add event on %#08x", id);
 		return -1;
 	}
