@@ -24,6 +24,8 @@
 #include "file-lock.h"
 #include "pstree.h"
 #include "files-reg.h"
+#include "rst-malloc.h"
+#include "restorer.h"
 
 struct file_lock_rst {
 	FileLockEntry *fle;
@@ -648,25 +650,6 @@ static int restore_file_lock(FileLockEntry *fle)
 			pr_err("Can not set flock!\n");
 			goto err;
 		}
-	} else if (fle->flag & FL_POSIX) {
-		struct flock flk;
-		memset(&flk, 0, sizeof(flk));
-
-		flk.l_whence = SEEK_SET;
-		flk.l_start = fle->start;
-		flk.l_len = fle->len;
-		flk.l_pid = fle->pid;
-		flk.l_type = fle->type;
-
-		pr_info("(posix)flag: %d, type: %d, pid: %d, fd: %d, "
-			"start: %8" PRIx64 ", len: %8" PRIx64 "\n",
-			fle->flag, fle->type, fle->pid, fle->fd, fle->start, fle->len);
-
-		ret = fcntl(fle->fd, F_SETLKW, &flk);
-		if (ret < 0) {
-			pr_err("Can not set posix lock!\n");
-			goto err;
-		}
 	} else if (fle->flag & FL_OFD) {
 		struct flock flk = {
 			.l_whence = SEEK_SET, .l_start = fle->start, .l_len = fle->len, .l_pid = 0, .l_type = fle->type
@@ -698,14 +681,35 @@ err:
 	return ret;
 }
 
-static int restore_file_locks(int pid)
+static int prepare_posix_lock(FileLockEntry *fle, struct task_restore_args *ta)
+{
+	struct restore_posix_lock *lock;
+
+	lock = rst_mem_alloc(sizeof(*lock), RM_PRIVATE);
+	if (!lock)
+		return -1;
+
+	lock->fd = fle->fd;
+	lock->type = fle->type;
+	lock->pid = fle->pid;
+	lock->start = fle->start;
+	lock->len = fle->len;
+	ta->posix_locks_n++;
+
+	return 0;
+}
+
+static int restore_file_locks(int pid, struct task_restore_args *ta)
 {
 	int ret = 0;
 	struct file_lock_rst *lr;
 
 	list_for_each_entry(lr, &file_lock_list, l) {
 		if (lr->fle->pid == pid) {
-			ret = restore_file_lock(lr->fle);
+			if (lr->fle->flag & FL_POSIX)
+				ret = prepare_posix_lock(lr->fle, ta);
+			else
+				ret = restore_file_lock(lr->fle);
 			if (ret)
 				break;
 		}
@@ -714,10 +718,13 @@ static int restore_file_locks(int pid)
 	return ret;
 }
 
-int prepare_file_locks(int pid)
+int prepare_file_locks(int pid, struct task_restore_args *ta)
 {
+	ta->posix_locks = (struct restore_posix_lock *)rst_mem_align_cpos(RM_PRIVATE);
+	ta->posix_locks_n = 0;
+
 	if (!opts.handle_file_locks)
 		return 0;
 
-	return restore_file_locks(pid);
+	return restore_file_locks(pid, ta);
 }

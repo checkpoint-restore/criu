@@ -148,6 +148,14 @@ struct restore_vma_io {
 	struct iovec iovs[0];
 };
 
+struct restore_posix_lock {
+	int fd;
+	short type;
+	pid_t pid;
+	int64_t start;
+	int64_t len;
+};
+
 #define RIO_SIZE(niovs) (sizeof(struct restore_vma_io) + (niovs) * sizeof(struct iovec))
 
 struct task_restore_args {
@@ -205,6 +213,9 @@ struct task_restore_args {
 
 	int *inotify_fds; /* fds to cleanup inotify events at CR_STATE_RESTORE_SIGCHLD stage */
 	unsigned int inotify_fds_n;
+
+	struct restore_posix_lock *posix_locks;
+	unsigned int posix_locks_n;
 
 	/* * * * * * * * * * * * * * * * * * * * */
 

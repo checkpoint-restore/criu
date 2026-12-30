@@ -427,6 +427,8 @@ TST_FILE	=				\
 		file_locks06			\
 		file_locks07			\
 		file_locks08			\
+		file_locks09			\
+		file_locks10			\
 		netns-nf			\
 		netns-nft			\
 		netns-nft-ipt			\
@@ -664,6 +666,7 @@ $(TST):	| $(LIB)
 aio00:			LDLIBS += -laio
 different_creds:	LDLIBS += -lcap
 file_locks06 file_locks07 file_locks08:	ofd_file_locks.o
+file_locks10:		CFLAGS += -DZDTM_CLONE_FILES
 fpu03:			CFLAGS += -pthread -D ZDTM_FPU00_RUN_IN_THREAD
 fpu03:			LDFLAGS += -pthread
 futex:			CFLAGS += -pthread
