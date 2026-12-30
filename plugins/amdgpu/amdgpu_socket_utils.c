@@ -318,7 +318,7 @@ int close_parallel_restore_server(void)
 	memset(&cmd_head, 0, sizeof(parallel_restore_cmd_head));
 	if (send(sock_fd, &cmd_head, sizeof(parallel_restore_cmd_head), 0) < 0) {
 		pr_perror("Send parallel restore command head fail");
-		return -1;
+		ret = -1;
 	}
 
 err:

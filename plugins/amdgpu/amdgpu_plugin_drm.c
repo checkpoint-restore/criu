@@ -122,10 +122,16 @@ static int allocate_vm_entries(DrmBoEntry *e, int num_vms)
 static void free_e(CriuRenderNode *e)
 {
 	for (int i = 0; i < e->n_bo_entries; i++) {
-		if (e->bo_entries[i])
+		if (e->bo_entries[i]) {
+			for (int j = 0; j < e->bo_entries[i]->n_vm_entries; j++)
+				xfree(e->bo_entries[i]->vm_entries[j]);
+
+			xfree(e->bo_entries[i]->vm_entries);
 			xfree(e->bo_entries[i]);
+		}
 	}
 
+	xfree(e->bo_entries);
 	xfree(e);
 }
 
@@ -161,6 +167,7 @@ static int restore_bo_contents_drm(int drm_render_minor, CriuRenderNode *rd, int
 	size_t image_size = 0, max_bo_size = 0, buffer_size;
 	struct amdgpu_gpu_info gpu_info = { 0 };
 	amdgpu_device_handle h_dev;
+	bool libdrm_initialized = false;
 	uint64_t max_copy_size;
 	uint32_t major, minor;
 	void *buffer = NULL;
@@ -173,6 +180,7 @@ static int restore_bo_contents_drm(int drm_render_minor, CriuRenderNode *rd, int
 		pr_err("failed to initialize device - %s\n", strerror(-ret));
 		goto exit;
 	}
+	libdrm_initialized = true;
 
 	ret = amdgpu_query_gpu_info(h_dev, &gpu_info);
 	if (ret) {
@@ -234,7 +242,8 @@ exit:
 
 	xfree(buffer);
 
-	amdgpu_device_deinitialize(h_dev);
+	if (libdrm_initialized)
+		amdgpu_device_deinitialize(h_dev);
 	return ret;
 }
 
@@ -429,11 +438,10 @@ int amdgpu_plugin_drm_dump_file(int fd, int id, struct stat *drm)
 				   buffer, entry->size, h_dev, 0x1000,
 				   SDMA_OP_VRAM_READ, false);
 		close(bo_contents_fd);
-		if (ret)
-			goto exit;
-
 		if (dmabuf_fd != KFD_INVALID_FD)
 			close(dmabuf_fd);
+		if (ret)
+			goto exit;
 	}
 
 	for (int i = 0; i < handles.num_entries; i++) {
@@ -448,20 +456,24 @@ int amdgpu_plugin_drm_dump_file(int fd, int id, struct stat *drm)
 	if (!tp_node) {
 		pr_err("Failed to find a device with minor number = %d\n",
 		       rd->drm_render_minor);
-		return -ENODEV;
+		ret = -ENODEV;
+		goto exit;
 	}
 
 	/* Get the GPU_ID of the DRM device */
 	rd->gpu_id = maps_get_dest_gpu(&checkpoint_maps, tp_node->gpu_id);
 	if (!rd->gpu_id) {
 		pr_err("Failed to find valid gpu_id for the device = %d\n", tp_node->gpu_id);
-		return -ENODEV;
+		ret = -ENODEV;
+		goto exit;
 	}
 
 	len = criu_render_node__get_packed_size(rd);
 	buf = xmalloc(len);
-	if (!buf)
-		return -ENOMEM;
+	if (!buf) {
+		ret = -ENOMEM;
+		goto exit;
+	}
 
 	criu_render_node__pack(rd, buf);
 
