@@ -119,6 +119,19 @@ static inline struct vma_area *vma_next(struct vma_area *vma)
 	return list_entry(vma->list.next, struct vma_area, list);
 }
 
+/*
+ * Flags to mmap() a VMA with on restore. MAP_LOCKED populates the whole
+ * mapping, which is wrong for a VMA that was locked with MLOCK_ONFAULT,
+ * so such a VMA is mapped unlocked and locked again by the restorer
+ * once its contents are in place.
+ */
+static inline u32 vma_entry_mmap_flags(VmaEntry *e)
+{
+	if (vma_entry_is(e, VMA_AREA_LOCKONFAULT))
+		return e->flags & ~MAP_LOCKED;
+	return e->flags;
+}
+
 static inline bool vma_entry_can_be_lazy(VmaEntry *e)
 {
 	return ((e->flags & MAP_ANONYMOUS) && (e->flags & MAP_PRIVATE) && !(e->flags & MAP_LOCKED) &&
