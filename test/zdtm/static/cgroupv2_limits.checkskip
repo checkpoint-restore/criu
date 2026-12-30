@@ -1,0 +1,4 @@
+#!/bin/sh
+for c in cpu memory pids; do
+	grep -qw $c /sys/fs/cgroup/cgroup.subtree_control || exit 1
+done

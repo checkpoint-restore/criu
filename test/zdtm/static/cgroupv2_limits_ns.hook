@@ -1,0 +1,3 @@
+#!/bin/sh
+export CGROUPNS_ROOT=1
+exec "$(dirname "$0")/cgroupv2_limits.hook" "$@"

@@ -44,6 +44,34 @@ static const char *____criu_global_props_v2____[] = {
 	"cgroup.freeze",
 	"cgroup.type",
 };
+
+/*
+ * cgroup2 resource limits. The unified hierarchy has no controller name to
+ * look properties up by, so they are listed together; files of controllers
+ * that are not enabled in a cgroup do not exist and are skipped.
+ *
+ * Restore writes them in this order: cpu.weight is refused once cpu.idle is
+ * set, and cpu.max.burst must not exceed the quota from cpu.max.
+ *
+ * io.max, io.latency and io.weight name host devices, and cpuset.* host CPUs
+ * and memory nodes. They need a mapping on another host and are not listed.
+ */
+static const char *____criu_limit_props_v2____[] = {
+	"cpu.weight",
+	"cpu.idle",
+	"cpu.max",
+	"cpu.max.burst",
+	"memory.min",
+	"memory.low",
+	"memory.swap.high",
+	"memory.swap.max",
+	"memory.zswap.max",
+	"memory.zswap.writeback",
+	"memory.oom.group",
+	"memory.high",
+	"memory.max",
+	"pids.max",
+};
 // clang-format on
 
 cgp_t cgp_global = {
@@ -56,6 +84,12 @@ cgp_t cgp_global_v2 = {
 	.name = "____criu_global_props_v2____",
 	.nr_props = ARRAY_SIZE(____criu_global_props_v2____),
 	.props = ____criu_global_props_v2____,
+};
+
+cgp_t cgp_limits_v2 = {
+	.name = "____criu_limit_props_v2____",
+	.nr_props = ARRAY_SIZE(____criu_limit_props_v2____),
+	.props = ____criu_limit_props_v2____,
 };
 
 typedef struct {
