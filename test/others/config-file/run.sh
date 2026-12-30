@@ -159,6 +159,11 @@ expect_good_arg --ghost-limit 10K
 expect_good_arg --ghost-limit 1M
 expect_good_arg --ghost-limit 1G
 
+# Only the config file supplies "version". A log filename containing
+# --config= must not override the selected file.
+$CRIU --config /dev/stdin -o run--config=demo.log <<<version || exit 1
+$CRIU --config=/dev/stdin -o run--config=demo.log <<<version || exit 1
+
 # A property list must not end after a ','. criu parses --cgroup-props
 # before it looks for the task, so a PID above pid_max is enough here.
 cgroup_props_errors() {
