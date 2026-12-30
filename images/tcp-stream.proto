@@ -10,6 +10,7 @@ message tcp_opts_entry {
 	optional uint32		keepcnt		= 3;
 	optional uint32		keepidle	= 4;
 	optional uint32		keepintvl	= 5;
+	optional bool		fastopen_no_cookie	= 6;
 }
 
 message tcp_stream_entry {

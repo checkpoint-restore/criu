@@ -1,3 +1,5 @@
+#include <errno.h>
+#include <stdbool.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <netinet/in.h>
@@ -18,6 +20,10 @@ const char *test_author = "Juntong Deng <juntong.deng@outlook.com>";
 #define SOL_TCP 6
 #endif
 
+#ifndef TCP_FASTOPEN_NO_COOKIE
+#define TCP_FASTOPEN_NO_COOKIE 34
+#endif
+
 struct sk_opt {
 	int level;
 	int opt;
@@ -27,6 +33,7 @@ struct sk_opt {
 struct sk_opt tcp_sk_opts[] = {
 	{ SOL_TCP, TCP_CORK, TCP_OPT_VAL },
 	{ SOL_TCP, TCP_NODELAY, TCP_OPT_VAL },
+	{ SOL_TCP, TCP_FASTOPEN_NO_COOKIE, TCP_OPT_VAL },
 };
 
 struct sk_conf {
@@ -34,6 +41,7 @@ struct sk_conf {
 	int type;
 	int protocol;
 	int sk;
+	bool skip_fastopen_no_cookie;
 } sk_confs[] = {
 	{ AF_INET, SOCK_STREAM, IPPROTO_TCP },
 	{ AF_INET6, SOCK_STREAM, IPPROTO_TCP },
@@ -62,6 +70,10 @@ int main(int argc, char **argv)
 		for (j = 0; j < n_opts; j++) {
 			val = opts[j].val;
 			if (setsockopt(sk_confs[i].sk, opts[j].level, opts[j].opt, &val, sizeof(int)) == -1) {
+				if (opts[j].opt == TCP_FASTOPEN_NO_COOKIE && errno == ENOPROTOOPT) {
+					sk_confs[i].skip_fastopen_no_cookie = true;
+					continue;
+				}
 				pr_perror("setsockopt(%d, %d) failed", opts[j].level, opts[j].opt);
 				goto close;
 			}
@@ -73,6 +85,9 @@ int main(int argc, char **argv)
 
 	for (i = 0; i < ARRAY_SIZE(sk_confs); i++) {
 		for (j = 0; j < n_opts; j++) {
+			if (opts[j].opt == TCP_FASTOPEN_NO_COOKIE && sk_confs[i].skip_fastopen_no_cookie)
+				continue;
+
 			len = sizeof(int);
 			if (getsockopt(sk_confs[i].sk, opts[j].level, opts[j].opt, &val, &len) == -1) {
 				pr_perror("getsockopt(%d, %d) failed", opts[j].level, opts[j].opt);

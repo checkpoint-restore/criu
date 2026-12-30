@@ -223,6 +223,27 @@ err:
 	return exit_code;
 }
 
+static int dump_tcp_fastopen_no_cookie(int sk, TcpOptsEntry *toe)
+{
+	int val;
+	socklen_t len = sizeof(val);
+
+	if (getsockopt(sk, SOL_TCP, TCP_FASTOPEN_NO_COOKIE, &val, &len)) {
+		if (errno == ENOPROTOOPT)
+			return 0;
+		pr_perror("Can't get TCP_FASTOPEN_NO_COOKIE");
+		return -1;
+	}
+	if (len != sizeof(val)) {
+		pr_err("Unexpected TCP_FASTOPEN_NO_COOKIE length: %u\n", len);
+		return -1;
+	}
+
+	toe->fastopen_no_cookie = !!val;
+	toe->has_fastopen_no_cookie = !!val;
+	return 0;
+}
+
 int dump_tcp_opts(int fd, TcpOptsEntry *toe)
 {
 	int ret = 0;
@@ -232,6 +253,7 @@ int dump_tcp_opts(int fd, TcpOptsEntry *toe)
 	ret |= dump_opt(fd, SOL_TCP, TCP_KEEPCNT, &toe->keepcnt);
 	ret |= dump_opt(fd, SOL_TCP, TCP_KEEPIDLE, &toe->keepidle);
 	ret |= dump_opt(fd, SOL_TCP, TCP_KEEPINTVL, &toe->keepintvl);
+	ret |= dump_tcp_fastopen_no_cookie(fd, toe);
 
 	toe->has_nodelay = !!toe->nodelay;
 	toe->has_cork = !!toe->cork;
@@ -440,6 +462,10 @@ int restore_tcp_opts(int sk, TcpOptsEntry *toe)
 
 	if(!toe)
 		return ret;
+
+	/* fastopen_no_cookie is restored earlier in open_inet_sk(), while the
+	 * socket is still in TCP_CLOSE; setsockopt() in TCP_ESTABLISHED fails.
+	 */
 
 	if (toe->has_nodelay)
 		ret |= restore_opt(sk, SOL_TCP, TCP_NODELAY, &toe->nodelay);
