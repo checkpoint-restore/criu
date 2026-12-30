@@ -19,6 +19,7 @@ TST_NOFILE	:=				\
 		caps_ambient_reduced		\
 		wait00				\
 		zombie00			\
+		pidns_last_pid		\
 		zombie01			\
 		fpu00				\
 		fpu01				\
