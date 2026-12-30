@@ -1464,68 +1464,67 @@ out:
 
 static int ovl_mount(void)
 {
-	int tmpfs, fsfd, ovl;
+	int tmpfs = -1, fsfd = -1, ovl = -1;
 
 	fsfd = cr_fsopen("tmpfs", 0);
 	if (fsfd == -1) {
 		pr_perror("Unable to fsopen tmpfs");
-		return -1;
+		goto out;
 	}
 
 	if (cr_fsconfig(fsfd, FSCONFIG_CMD_CREATE, NULL, NULL, 0) == -1) {
 		pr_perror("Unable to create tmpfs mount");
-		return -1;
+		goto out;
 	}
 
 	tmpfs = cr_fsmount(fsfd, 0, 0);
 	if (tmpfs == -1) {
 		pr_perror("Unable to mount tmpfs");
-		return -1;
+		goto out;
 	}
-
-	close(fsfd);
+	close_safe(&fsfd);
 
 	/* overlayfs can't be constructed on top of a detached mount. */
 	if (sys_move_mount(tmpfs, "", AT_FDCWD, "/tmp", MOVE_MOUNT_F_EMPTY_PATH)) {
 		pr_perror("Unable to attach tmpfs mount");
-		return -1;
+		goto out;
 	}
-	close(tmpfs);
+	close_safe(&tmpfs);
 
 	if (chdir("/tmp")) {
 		pr_perror("Unable to change working directory");
-		return -1;
+		goto out;
 	}
 
 	if (mkdir("/tmp/w", 0755) == -1 ||
 	    mkdir("/tmp/u", 0755) == -1 ||
 	    mkdir("/tmp/l", 0755) == -1) {
 		pr_perror("mkdir");
-		return -1;
+		goto out;
 	}
 
 	fsfd = cr_fsopen("overlay", 0);
 	if (fsfd == -1) {
 		pr_perror("Unable to fsopen overlayfs");
-		return -1;
+		goto out;
 	}
 	if (cr_fsconfig(fsfd, FSCONFIG_SET_STRING, "source", "test", 0) == -1 ||
 	    cr_fsconfig(fsfd, FSCONFIG_SET_STRING, "lowerdir", "/tmp/l", 0) == -1 ||
 	    cr_fsconfig(fsfd, FSCONFIG_SET_STRING, "upperdir", "/tmp/u", 0) == -1 ||
 	    cr_fsconfig(fsfd, FSCONFIG_SET_STRING, "workdir", "/tmp/w", 0) == -1) {
 		pr_perror("Unable to configure overlayfs");
-		return -1;
+		goto out;
 	}
 	if (cr_fsconfig(fsfd, FSCONFIG_CMD_CREATE, NULL, NULL, 0) == -1) {
 		pr_perror("Unable to create overlayfs");
-		return -1;
+		goto out;
 	}
 	ovl = cr_fsmount(fsfd, 0, 0);
-	if (ovl == -1) {
+	if (ovl == -1)
 		pr_perror("Unable to mount overlayfs");
-		return -1;
-	}
-
+out:
+	close_safe(&fsfd);
+	close_safe(&tmpfs);
 	return ovl;
 }
 
