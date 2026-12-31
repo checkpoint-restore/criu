@@ -128,7 +128,7 @@ struct page_read {
 	int (*seek_pagemap)(struct page_read *pr, unsigned long vaddr);
 
 	/* Reset read cursors and current entries, including parent readers */
-	void (*reset)(struct page_read *pr);
+	int (*reset)(struct page_read *pr);
 
 	/* Used only for lazy restore (= uffd_io_complete) */
 	int (*io_complete)(struct page_read *, unsigned long vaddr, unsigned long nr);
@@ -267,7 +267,7 @@ int probe_pages_o_direct(int fd);
  * The new object shares the pagemap structures with the original, but
  * maintains its own set of references to those structures.
  */
-extern void dup_page_read(struct page_read *src, struct page_read *dst);
+extern int dup_page_read(struct page_read *src, struct page_read *dst);
 extern void page_read_free_cache(struct page_read *pr);
 
 extern void page_read_disable_dedup(struct page_read *pr);

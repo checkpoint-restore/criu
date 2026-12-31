@@ -958,7 +958,9 @@ static int uffd_seek_pages(struct lazy_pages_info *lpi, __u64 address, unsigned 
 {
 	int ret;
 
-	lpi->pr.reset(&lpi->pr);
+	ret = lpi->pr.reset(&lpi->pr);
+	if (ret)
+		return -1;
 
 	ret = lpi->pr.seek_pagemap(&lpi->pr, address);
 	if (ret < 0)
@@ -1100,13 +1102,14 @@ static int handle_fork(struct lazy_pages_info *parent_lpi, struct uffd_msg *msg)
 	lpi->pid = parent_lpi->pid;
 	lpi->lpfd.fd = uffd;
 	lpi->parent = parent_lpi->parent ? parent_lpi->parent : parent_lpi;
+	lpi_get(lpi->parent);
 	lpi->copied_pages = lpi->parent->copied_pages;
 	lpi->total_pages = lpi->parent->total_pages;
+
+	if (dup_page_read(&lpi->parent->pr, &lpi->pr))
+		goto out;
+
 	list_add_tail(&lpi->l, &pending_lpis);
-
-	dup_page_read(&lpi->parent->pr, &lpi->pr);
-
-	lpi_get(lpi->parent);
 
 	page_read_disable_dedup(&parent_lpi->pr);
 	page_read_disable_dedup(&lpi->pr);
