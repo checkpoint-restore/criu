@@ -1138,6 +1138,17 @@ static int premap_private_vma(struct pstree_item *t, struct vma_area *vma, void 
 			pr_perror("Unable to remap a private vma");
 			return -1;
 		}
+
+		/*
+		 * The parent's area was mapped with the parent's protection.
+		 * Switch it to our own one, keeping PROT_WRITE for restoring
+		 * the content. The restorer drops PROT_WRITE if we lack it.
+		 */
+		if (vma->e->prot != vma->pvma->e->prot &&
+		    mprotect(addr, size, vma->e->prot | PROT_WRITE)) {
+			pr_perror("Unable to set protection of a private vma");
+			return -1;
+		}
 	}
 
 	vma->e->status |= VMA_PREMMAPED;
