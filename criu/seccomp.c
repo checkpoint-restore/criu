@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <linux/filter.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -374,7 +375,9 @@ int seccomp_read_image(void)
 
 	ret = pb_read_one_eof(img, &seccomp_img_entry, PB_SECCOMP);
 	close_image(img);
-	if (ret <= 0)
+	if (ret < 0)
+		return -1;
+	if (ret == 0)
 		return 0; /* there were no filters */
 
 	BUG_ON(!seccomp_img_entry);
@@ -410,6 +413,16 @@ void seccomp_rst_reloc(struct thread_restore_args *args)
 	}
 }
 
+static int validate_seccomp_filter(SeccompFilter *sf, pid_t tid, uint32_t idx)
+{
+	if (sf->filter.len % sizeof(struct sock_filter) ||
+	    sf->filter.len / sizeof(struct sock_filter) > USHRT_MAX) {
+		pr_err("Corrupted filter len on tid %d (index %u)\n", tid, idx);
+		return -1;
+	}
+	return 0;
+}
+
 int seccomp_prepare_threads(struct pstree_item *item, struct task_restore_args *ta)
 {
 	struct thread_restore_args *args_array = (struct thread_restore_args *)(&ta[1]);
@@ -418,6 +431,7 @@ int seccomp_prepare_threads(struct pstree_item *item, struct task_restore_args *
 	for (i = 0; i < item->nr_threads; i++) {
 		ThreadCoreEntry *thread_core = item->core[i]->thread_core;
 		struct thread_restore_args *args = &args_array[i];
+		pid_t tid = item->threads[i].ns[0].virt;
 		SeccompFilter *sf;
 
 		args->seccomp_mode = SECCOMP_MODE_DISABLED;
@@ -432,34 +446,44 @@ int seccomp_prepare_threads(struct pstree_item *item, struct task_restore_args *
 		if (args->seccomp_mode != SECCOMP_MODE_FILTER)
 			continue;
 
+		if (!seccomp_img_entry) {
+			pr_err("No seccomp image entry on tid %d\n", tid);
+			return -1;
+		}
+
+		if (!thread_core->has_seccomp_filter) {
+			pr_err("Missing seccomp filter index on tid %d\n", tid);
+			return -1;
+		}
+
 		if (thread_core->seccomp_filter >= seccomp_img_entry->n_seccomp_filters) {
-			pr_err("Corrupted filter index on tid %d (%u > %zu)\n", item->threads[i].ns[0].virt,
+			pr_err("Corrupted filter index on tid %d (%u > %zu)\n", tid,
 			       thread_core->seccomp_filter, seccomp_img_entry->n_seccomp_filters);
 			return -1;
 		}
 
 		sf = seccomp_img_entry->seccomp_filters[thread_core->seccomp_filter];
-		if (sf->filter.len % (sizeof(struct sock_filter))) {
-			pr_err("Corrupted filter len on tid %d (index %u)\n", item->threads[i].ns[0].virt,
-			       thread_core->seccomp_filter);
+		if (validate_seccomp_filter(sf, tid, thread_core->seccomp_filter))
 			return -1;
-		}
 		filters_size = sf->filter.len;
 		nr_filters = 1;
 
 		while (sf->has_prev) {
-			if (sf->prev >= seccomp_img_entry->n_seccomp_filters) {
-				pr_err("Corrupted filter index on tid %d (%u > %zu)\n", item->threads[i].ns[0].virt,
-				       sf->prev, seccomp_img_entry->n_seccomp_filters);
+			uint32_t prev_idx = sf->prev;
+
+			if (nr_filters >= seccomp_img_entry->n_seccomp_filters) {
+				pr_err("Seccomp filter cycle on tid %d\n", tid);
+				return -1;
+			}
+			if (prev_idx >= seccomp_img_entry->n_seccomp_filters) {
+				pr_err("Corrupted filter index on tid %d (%u > %zu)\n", tid,
+				       prev_idx, seccomp_img_entry->n_seccomp_filters);
 				return -1;
 			}
 
-			sf = seccomp_img_entry->seccomp_filters[sf->prev];
-			if (sf->filter.len % (sizeof(struct sock_filter))) {
-				pr_err("Corrupted filter len on tid %d (index %u)\n", item->threads[i].ns[0].virt,
-				       sf->prev);
+			sf = seccomp_img_entry->seccomp_filters[prev_idx];
+			if (validate_seccomp_filter(sf, tid, prev_idx))
 				return -1;
-			}
 			filters_size += sf->filter.len;
 			nr_filters++;
 		}
