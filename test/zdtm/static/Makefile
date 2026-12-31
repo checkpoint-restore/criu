@@ -32,6 +32,7 @@ TST_NOFILE	:=				\
 		sse20				\
 		mprotect00			\
 		mce_kill			\
+		sched_core			\
 		personality00			\
 		timers				\
 		timers01			\
@@ -697,6 +698,7 @@ seccomp_filter_threads:	LDLIBS += -pthread
 timerslack_ns:		LDLIBS += -pthread
 personality00:		LDLIBS += -pthread
 mce_kill:		LDLIBS += -pthread
+sched_core:		LDLIBS += -pthread
 shm:			CFLAGS += -DNEW_IPC_NS
 msgque:			CFLAGS += -DNEW_IPC_NS
 sem:			CFLAGS += -DNEW_IPC_NS

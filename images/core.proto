@@ -118,6 +118,13 @@ message thread_core_entry {
 	optional uint64			timerslack_ns	= 17;
 	optional uint32			personality	= 18 [(criu).hex = true];
 	optional uint32			mce_kill_policy	= 19;
+	/*
+	 * Thread (in the image's pid namespace) whose core scheduling
+	 * cookie this thread shares. Equal to the thread's own id for
+	 * the thread that creates the cookie on restore. Not set if the
+	 * thread has no cookie.
+	 */
+	optional uint32			sched_core_leader = 20;
 }
 
 message task_rlimits_entry {

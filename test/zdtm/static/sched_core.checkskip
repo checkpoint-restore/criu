@@ -1,0 +1,9 @@
+#!/bin/sh
+# Skip unless core scheduling works here: PR_SCHED_CORE_GET on self fails
+# when the kernel has no CONFIG_SCHED_CORE (EINVAL) or the CPU has no SMT (ENODEV).
+exec python3 -c '
+import ctypes, sys
+libc = ctypes.CDLL(None, use_errno=True)
+cookie = ctypes.c_ulonglong()
+sys.exit(1 if libc.prctl(62, 0, 0, 0, ctypes.byref(cookie)) else 0)
+'

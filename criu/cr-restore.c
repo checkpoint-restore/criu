@@ -3702,6 +3702,11 @@ static int sigreturn_restore(pid_t pid, struct task_restore_args *task_args, uns
 			thread_args[i].mce_kill_policy = tcore->thread_core->mce_kill_policy;
 		}
 
+		if (tcore->thread_core->has_sched_core_leader) {
+			thread_args[i].has_sched_core_leader = true;
+			thread_args[i].sched_core_leader = tcore->thread_core->sched_core_leader;
+		}
+
 		ret = prep_sched_info(&thread_args[i].sp, tcore->thread_core);
 		if (ret)
 			goto err;

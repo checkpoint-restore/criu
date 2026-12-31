@@ -16,6 +16,7 @@
 #include <sys/wait.h>
 
 #include <sched.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 
 #include "types.h"
@@ -92,6 +93,7 @@
 #include "asm/dump.h"
 #include "timer.h"
 #include "sigact.h"
+#include "prctl.h"
 
 /*
  * Architectures can overwrite this function to restore register sets that
@@ -154,6 +156,59 @@ int collect_mappings(pid_t pid, struct vm_area_list *vma_area_list, dump_filemap
 	pr_info("----------------------------------------\n");
 err:
 	return ret;
+}
+
+/*
+ * A core scheduling cookie can't be read back: PR_SCHED_CORE_GET only
+ * returns an id that is the same for all threads sharing a cookie. So
+ * the groups are saved instead. The first thread dumped with a given id
+ * becomes the group leader. On restore it creates a new cookie, and the
+ * other threads of the group take the cookie from it.
+ */
+struct sched_core_group {
+	struct list_head list;
+	u64 cookie_id;
+	pid_t leader;
+};
+
+static LIST_HEAD(sched_core_groups);
+
+static int dump_sched_core(const struct pid *tid, ThreadCoreEntry *tc)
+{
+	struct sched_core_group *g;
+	u64 cookie_id = 0;
+
+	if (prctl(PR_SCHED_CORE, PR_SCHED_CORE_GET, tid->real, PR_SCHED_CORE_SCOPE_THREAD,
+		  (unsigned long)&cookie_id)) {
+		/*
+		 * EINVAL: the kernel has no core scheduling.
+		 * ENODEV: the CPU has no SMT, so cookies can't be set.
+		 * In both cases no thread can have a cookie.
+		 */
+		if (errno == EINVAL || errno == ENODEV)
+			return 0;
+		pr_perror("Can't get the core scheduling cookie of %d", tid->real);
+		return -1;
+	}
+
+	if (!cookie_id)
+		return 0;
+
+	list_for_each_entry(g, &sched_core_groups, list)
+		if (g->cookie_id == cookie_id)
+			goto found;
+
+	g = xmalloc(sizeof(*g));
+	if (!g)
+		return -1;
+	g->cookie_id = cookie_id;
+	g->leader = tid->ns[0].virt;
+	list_add_tail(&g->list, &sched_core_groups);
+found:
+	pr_info("%d shares the core scheduling cookie of %d\n", tid->ns[0].virt, g->leader);
+	tc->has_sched_core_leader = true;
+	tc->sched_core_leader = g->leader;
+	return 0;
 }
 
 static int dump_sched_info(int pid, ThreadCoreEntry *tc)
@@ -818,6 +873,10 @@ static int dump_task_core_all(struct parasite_ctl *ctl, struct pstree_item *item
 	if (ret)
 		goto err;
 
+	ret = dump_sched_core(item->pid, core->thread_core);
+	if (ret)
+		goto err;
+
 	ret = dump_pid_misc(pid, core->tc);
 	if (ret)
 		goto err;
@@ -921,6 +980,10 @@ static int dump_task_thread(struct parasite_ctl *parasite_ctl, const struct pstr
 		goto err;
 	}
 	pstree_insert_pid(tid);
+
+	ret = dump_sched_core(tid, core->thread_core);
+	if (ret)
+		goto err;
 
 	core->thread_core->creds->lsm_profile = dmpi(item)->thread_lsms[id]->profile;
 	core->thread_core->creds->lsm_sockcreate = dmpi(item)->thread_lsms[0]->sockcreate;
