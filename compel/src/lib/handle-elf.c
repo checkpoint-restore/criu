@@ -266,7 +266,8 @@ int __handle_elf(void *mem, size_t size)
 		if (strncmp(name, "__export", 8))
 			continue;
 		if ((sym->st_shndx && sym->st_shndx < hdr->e_shnum) || sym->st_shndx == SHN_ABS) {
-			if (sym->st_shndx == SHN_ABS) {
+			/* In a fully linked file st_value already includes sh_addr */
+			if (sym->st_shndx == SHN_ABS || hdr->e_type != ET_REL) {
 				sh_src = NULL;
 			} else {
 				sh_src = sec_hdrs[sym->st_shndx];
