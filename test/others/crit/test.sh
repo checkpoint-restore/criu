@@ -692,18 +692,32 @@ EOF
 	cmp bpfmap.img bpfmap2.img || exit 1
 }
 
+function run_test_ghost_file {
+	# The test process has no ghost files, so build an image by hand.
+	cat > ghost-file.json <<'EOF'
+{"magic": "GHOST_FILE", "entries": [
+	{"uid": 0, "gid": 0, "mode": 33188, "chunks": true, "size": 8192},
+	{"len": 4, "off": 0, "extra": "AQIDBA==\n"},
+	{"len": 4, "off": 4096, "extra": "BQYHCA==\n"}]}
+EOF
+	${CRIT} encode -i ghost-file.json -o ghost-file.img || exit 1
+	${CRIT} info ghost-file.img | grep -q '"count": 3' || exit 1
+}
+
 function run_test_ipc_shm {
 	# The test process has no IPC shared memory, so build an image by hand.
 	cat > ipcns-shm.json <<'EOF'
 {"magic": "IPCNS_SHM", "entries": [
 	{"desc": {"key": 1, "uid": 0, "gid": 0, "cuid": 0, "cgid": 0, "mode": 384, "id": 0}, "size": 6, "extra": "AQIDBAUG\n"},
-	{"desc": {"key": 2, "uid": 0, "gid": 0, "cuid": 0, "cgid": 0, "mode": 384, "id": 1}, "size": 8, "extra": "BwgJCgsMDQ4=\n"}]}
+	{"desc": {"key": 2, "uid": 0, "gid": 0, "cuid": 0, "cgid": 0, "mode": 384, "id": 1}, "size": 8, "extra": "BwgJCgsMDQ4=\n"},
+	{"desc": {"key": 3, "uid": 0, "gid": 0, "cuid": 0, "cgid": 0, "mode": 384, "id": 2}, "size": 4, "extra": "DxAREg==\n"}]}
 EOF
 	${CRIT} encode -i ipcns-shm.json -o ipcns-shm.img || exit 1
 	${CRIT} decode -i ipcns-shm.img -o ipcns-shm2.json || exit 1
 	${CRIT} encode -i ipcns-shm2.json -o ipcns-shm2.img || exit 1
 	cmp ipcns-shm.img ipcns-shm2.img || exit 1
 	grep -q 'BwgJCgsMDQ4=' ipcns-shm2.json || exit 1
+	${CRIT} info ipcns-shm.img | grep -q '"count": 3' || exit 1
 
 	# With in_pagemaps the contents are not in this image
 	cat > ipcns-shm-pagemaps.json <<'EOF'
@@ -725,6 +739,7 @@ run_test1
 run_test2
 run_test_legacy
 run_test_bpfmap
+run_test_ghost_file
 run_test_ipc_shm
 
 # Skip compress/decompress tests if lz4 or CRIU compression is unavailable
