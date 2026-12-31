@@ -111,6 +111,18 @@ struct prctl_mm_map {
 #define PR_GET_THP_DISABLE 42
 #endif
 
+#ifndef PR_SCHED_CORE
+#define PR_SCHED_CORE		 62
+#define PR_SCHED_CORE_GET	 0
+#define PR_SCHED_CORE_CREATE	 1
+#define PR_SCHED_CORE_SHARE_TO	 2
+#define PR_SCHED_CORE_SHARE_FROM 3
+#endif
+/* Older headers have PR_SCHED_CORE but not the scope constants. */
+#ifndef PR_SCHED_CORE_SCOPE_THREAD
+#define PR_SCHED_CORE_SCOPE_THREAD 0
+#endif
+
 #ifndef PR_TIMER_CREATE_RESTORE_IDS
 #define PR_TIMER_CREATE_RESTORE_IDS             77
 # define PR_TIMER_CREATE_RESTORE_IDS_OFF        0

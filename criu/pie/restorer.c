@@ -789,6 +789,49 @@ static int restore_mce_kill(struct thread_restore_args *args)
 	return 0;
 }
 
+/*
+ * Restore core scheduling cookies in two steps. Each group leader creates
+ * a new cookie before CR_STATE_RESTORE is finished. The other threads of
+ * the group copy it from their leader after that stage, when all leaders
+ * are known to have created theirs.
+ *
+ * EINVAL or ENODEV from these calls means the kernel has no core
+ * scheduling or the CPU has no SMT. The restore fails in that case, so the
+ * tasks don't silently lose the isolation the cookie provided.
+ */
+static int restore_sched_core_create(struct thread_restore_args *args)
+{
+	long ret;
+
+	if (!args->has_sched_core_leader || args->sched_core_leader != args->pid)
+		return 0;
+
+	ret = sys_prctl(PR_SCHED_CORE, PR_SCHED_CORE_CREATE, 0, PR_SCHED_CORE_SCOPE_THREAD, 0);
+	if (ret) {
+		pr_err("Unable to create a core scheduling cookie: %ld\n", ret);
+		return -1;
+	}
+
+	return 0;
+}
+
+static int restore_sched_core_share(struct thread_restore_args *args)
+{
+	long ret;
+
+	if (!args->has_sched_core_leader || args->sched_core_leader == args->pid)
+		return 0;
+
+	ret = sys_prctl(PR_SCHED_CORE, PR_SCHED_CORE_SHARE_FROM, args->sched_core_leader,
+			PR_SCHED_CORE_SCOPE_THREAD, 0);
+	if (ret) {
+		pr_err("Unable to share the core scheduling cookie of %d: %ld\n", args->sched_core_leader, ret);
+		return -1;
+	}
+
+	return 0;
+}
+
 static void noinline rst_sigreturn(unsigned long new_sp, struct rt_sigframe *sigframe)
 {
 	ARCH_RT_SIGRETURN_RST(new_sp, sigframe);
@@ -946,6 +989,9 @@ __visible long __export_restore_thread(struct thread_restore_args *args)
 		goto core_restore_end;
 	}
 
+	if (restore_sched_core_create(args))
+		goto core_restore_end;
+
 	pr_info("%ld: Restored\n", sys_gettid());
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE);
@@ -957,6 +1003,9 @@ __visible long __export_restore_thread(struct thread_restore_args *args)
 		goto core_restore_end;
 
 	if (restore_mce_kill(args))
+		goto core_restore_end;
+
+	if (restore_sched_core_share(args))
 		goto core_restore_end;
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);
@@ -3003,6 +3052,9 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	if (restore_membarrier_registrations(args->membarrier_registration_mask) < 0)
 		goto core_restore_end;
 
+	if (restore_sched_core_create(args->t))
+		goto core_restore_end;
+
 	pr_info("%ld: Restored\n", sys_getpid());
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE);
@@ -3051,6 +3103,9 @@ __visible long __export_restore_task(struct task_restore_args *args)
 		goto core_restore_end;
 
 	if (restore_mce_kill(args->t))
+		goto core_restore_end;
+
+	if (restore_sched_core_share(args->t))
 		goto core_restore_end;
 
 	restore_finish_stage(task_entries_local, CR_STATE_RESTORE_SIGCHLD);

@@ -121,6 +121,8 @@ struct thread_restore_args {
 	u32 personality;
 	bool has_mce_kill_policy;
 	u32 mce_kill_policy;
+	bool has_sched_core_leader;
+	pid_t sched_core_leader;
 
 	struct thread_creds_args *creds_args;
 
