@@ -3074,7 +3074,16 @@ static char *mount_update_lsm_context(char *mount_opts)
 	char *new_options;
 	int ret;
 
-	old_context = strstr(mount_opts, CONTEXT_OPT);
+	/*
+	 * The kernel shows fscontext= before context=, so look for the whole
+	 * option first. Mounts without it may have only rootcontext= (podman
+	 * with label=nested), and that one has to be changed.
+	 */
+	old_context = strstr(mount_opts, "," CONTEXT_OPT);
+	if (old_context)
+		old_context++;
+	else
+		old_context = strstr(mount_opts, CONTEXT_OPT);
 
 	if (!old_context || !opts.lsm_mount_context)
 		return xstrdup(mount_opts);

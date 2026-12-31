@@ -765,8 +765,9 @@ The 'mode' may be one of the following:
     Specify a new mount context to be used during restore.
 +
 This option will only replace existing mount context information
-with the one specified with this option. Mounts without the
-'context=' option will not be changed.
+with the one specified with this option. If a mount does not have the
+'context=' option, but has 'fscontext=', 'defcontext=' or 'rootcontext=',
+the first of them is changed instead. Other mounts will not be changed.
 +
 If a mountpoint has been checkpointed with an option like
 
