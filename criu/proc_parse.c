@@ -639,11 +639,12 @@ static int handle_vma(pid_t pid, struct vma_area *vma_area, const char *file_pat
 
 		/*
 		 * Pick-up flags that might be set in the branch below.
-		 * Status is copied as-is as it should be zero here,
-		 * and have full match with the previous.
+		 * Status should be zero here and fully match the previous
+		 * one, except for the bits which come from VmFlags: those
+		 * are per VMA and will be set by parse_vma_vmflags().
 		 */
 		vma_area->e->flags |= (prev->e->flags & MAP_ANONYMOUS);
-		vma_area->e->status = prev->e->status;
+		vma_area->e->status = prev->e->status & ~(VMA_AREA_SHSTK | VMA_AREA_NOT_ACCOUNTABLE);
 		vma_area->e->shmid = prev->e->shmid;
 		vma_area->vmst = prev->vmst;
 		vma_area->mnt_id = prev->mnt_id;
