@@ -51,6 +51,7 @@ struct vma_area {
 			int (*vm_open)(int pid, struct vma_area *vma);
 			struct file_desc *vmfd;
 			struct vma_area *pvma;	      /* parent for inherited VMAs */
+			unsigned long pvma_off;	      /* offset of this VMA in pvma */
 			unsigned long *page_bitmap;   /* existent pages */
 			unsigned long premmaped_addr; /* restore only */
 			bool should_premap;
@@ -61,7 +62,8 @@ struct vma_area {
 			 * above.
 			 *
 			 * The pvma is set in prepare_cow_vmas() when we resolve which
-			 * VMAs _may_ inherit pages from each other.
+			 * VMAs _may_ inherit pages from each other. A VMA can lie
+			 * inside its pvma, and pvma_off is where it starts there.
 			 * The page_bitmap and premmaped_addr are set in prepare_mappings()
 			 * when the respective VMAs get mmap-ed or mremap-ed.
 			 * These VMAs are then inherited during fork_with_pid()-s
@@ -102,9 +104,11 @@ static inline int in_vma_area(struct vma_area *vma, unsigned long addr)
 
 static inline bool vma_entry_is_private(VmaEntry *entry, unsigned long task_size)
 {
+	if (entry->end > task_size)
+		return false;
+
 	return (vma_entry_is(entry, VMA_AREA_REGULAR) &&
-		(vma_entry_is(entry, VMA_ANON_PRIVATE) || vma_entry_is(entry, VMA_FILE_PRIVATE)) &&
-		(entry->end <= task_size)) ||
+		(vma_entry_is(entry, VMA_ANON_PRIVATE) || vma_entry_is(entry, VMA_FILE_PRIVATE))) ||
 	       vma_entry_is(entry, VMA_AREA_SHSTK) ||
 	       vma_entry_is(entry, VMA_AREA_AIORING);
 }
