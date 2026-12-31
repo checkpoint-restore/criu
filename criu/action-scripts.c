@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 
 #include "cr_options.h"
 #include "common/list.h"
@@ -87,12 +88,28 @@ static int run_shell_scripts(const char *action)
 	}
 
 	list_for_each_entry(script, &scripts, node) {
-		int err;
+		int status;
 		pr_debug("\t[%s]\n", script->path);
-		err = cr_system(-1, -1, -1, script->path, (char *[]){ script->path, NULL }, 0);
-		if (err)
-			pr_err("Script %s exited with %d\n", script->path, err);
-		retval |= err;
+		if (cr_system_status(-1, -1, -1, script->path, (char *[]){ script->path, NULL }, 0, &status) < 0) {
+			if (!retval)
+				retval = -1;
+			continue;
+		}
+		if (WIFEXITED(status)) {
+			int code = WEXITSTATUS(status);
+
+			if (code) {
+				pr_err("Script %s exited with %d\n", script->path, code);
+				if (retval <= 0)
+					retval = status;
+			}
+		} else if (WIFSIGNALED(status)) {
+			pr_err("Script %s killed by signal %d\n", script->path, WTERMSIG(status));
+			if (!retval)
+				retval = -1;
+		} else if (status && !retval) {
+			retval = -1;
+		}
 	}
 
 	unsetenv("CRTOOLS_SCRIPT_ACTION");
