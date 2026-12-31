@@ -43,7 +43,7 @@ typedef struct {
 /* Get current futex @f value */
 static inline uint32_t futex_get(futex_t *f)
 {
-	return atomic_read(&f->raw);
+	return (uint32_t)__atomic_load_n(&f->raw.counter, __ATOMIC_ACQUIRE);
 }
 
 /* Set futex @f value to @v */
@@ -78,7 +78,7 @@ static inline void futex_set(futex_t *f, uint32_t v)
 /* Set futex @f to @v and wake up all waiters */
 static inline void futex_set_and_wake(futex_t *f, uint32_t v)
 {
-	atomic_set(&f->raw, (int)v);
+	__atomic_store_n(&f->raw.counter, (int)v, __ATOMIC_RELEASE);
 	LOCK_BUG_ON(sys_futex((uint32_t *)&f->raw.counter, FUTEX_WAKE, INT_MAX, NULL, NULL, 0) < 0);
 }
 
@@ -136,7 +136,7 @@ static inline void futex_dec(futex_t *f)
 /* Wait while futex @f value is @v */
 static inline void futex_wait_while(futex_t *f, uint32_t v)
 {
-	while ((uint32_t)atomic_read(&f->raw) == v) {
+	while (futex_get(f) == v) {
 		int ret = sys_futex((uint32_t *)&f->raw.counter, FUTEX_WAIT, v, NULL, NULL, 0);
 		LOCK_BUG_ON(ret < 0 && ret != -EWOULDBLOCK);
 	}
@@ -171,7 +171,7 @@ static inline bool mutex_trylock(mutex_t *m)
 static inline void mutex_unlock(mutex_t *m)
 {
 	uint32_t c = 0;
-	atomic_set(&m->raw, (int)c);
+	__atomic_store_n(&m->raw.counter, (int)c, __ATOMIC_RELEASE);
 	LOCK_BUG_ON(sys_futex((uint32_t *)&m->raw.counter, FUTEX_WAKE, 1, NULL, NULL, 0) < 0);
 }
 
