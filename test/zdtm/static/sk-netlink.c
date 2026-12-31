@@ -1,5 +1,6 @@
 #include <unistd.h>
 #include <linux/netlink.h>
+#include <linux/filter.h>
 #include <sys/socket.h>
 #include <linux/socket.h>
 #include <string.h>
@@ -8,6 +9,10 @@
 
 #ifndef SOL_NETLINK
 #define SOL_NETLINK 270
+#endif
+
+#ifndef SO_GET_FILTER
+#define SO_GET_FILTER SO_ATTACH_FILTER
 #endif
 
 #define UDEV_MONITOR_TEST 32
@@ -25,6 +30,14 @@ int main(int argc, char **argv)
 	} req;
 	struct iovec iov;
 	char buf[4096];
+	struct sock_filter flt[] = {
+		BPF_STMT(BPF_RET | BPF_K, 0xffffffff), /* accept all */
+	};
+	struct sock_fprog fprog = {
+		.len = 1,
+		.filter = flt,
+	};
+	socklen_t flen;
 
 	test_init(argc, argv);
 
@@ -83,9 +96,24 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	if (setsockopt(ssk, SOL_SOCKET, SO_ATTACH_FILTER, &fprog, sizeof(fprog))) {
+		pr_perror("Can't attach filter");
+		return 1;
+	}
+
 	test_daemon();
 
 	test_waitsig();
+
+	flen = 0;
+	if (getsockopt(ssk, SOL_SOCKET, SO_GET_FILTER, NULL, &flen)) {
+		fail("Can't get filter length");
+		return 1;
+	}
+	if (flen != 1) {
+		fail("Filter length mismatch: %u", flen);
+		return 1;
+	}
 
 	req.hdr.nlmsg_len = sizeof(req);
 	req.hdr.nlmsg_type = 0x1234;

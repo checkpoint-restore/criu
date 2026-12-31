@@ -85,6 +85,7 @@ static int dump_one_netlink_fd(int lfd, u32 id, const struct fd_parms *p)
 	FileEntry fe = FILE_ENTRY__INIT;
 	NetlinkSkEntry ne = NETLINK_SK_ENTRY__INIT;
 	SkOptsEntry skopts = SK_OPTS_ENTRY__INIT;
+	int ret = -1;
 
 	sk = (struct netlink_sk_desc *)lookup_socket(p->stat.st_ino, PF_NETLINK, 0);
 	if (IS_ERR(sk))
@@ -175,9 +176,10 @@ static int dump_one_netlink_fd(int lfd, u32 id, const struct fd_parms *p)
 	if (pb_write_one(img_from_set(glob_imgset, CR_FD_FILES), &fe, PB_FILE))
 		goto err;
 
-	return 0;
+	ret = 0;
 err:
-	return -1;
+	release_skopts(&skopts);
+	return ret;
 }
 
 const struct fdtype_ops netlink_dump_ops = {
