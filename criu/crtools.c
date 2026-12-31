@@ -431,6 +431,7 @@ usage:
 	       "                            veth[IFNAME]:OUTNAME{@BRIDGE}\n"
 	       "                            macvlan[IFNAME]:OUTNAME\n"
 	       "                            mnt[COOKIE]:ROOT\n"
+	       "                            mnt-recursive[MOUNTPOINT]\n"
 	       "                            netdev[IFNAME]:ORIGNAME\n"
 	       "\n"
 	       "* Special resources support:\n"

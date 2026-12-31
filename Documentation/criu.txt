@@ -668,6 +668,22 @@ usually need to be escaped from shell.
 *--external* **mnt[**__name__**]:**__mountpoint__::
     Restore an external bind mount referenced in the image by 'name',
     bind-mounting it from the host 'mountpoint' to a proper mount point.
+    This bind is non-recursive. For example, if the host mounts a filesystem
+    under 'mountpoint' after dump but before restore, restoring the parent
+    alone does not bring that filesystem into the restored namespace.
+    Mount propagation can deliver subsequent mount events, but it does not
+    replay earlier ones.
+
+*--external* **mnt-recursive[**__path__**]**::
+    With mount-v2, also clone existing host submounts when restoring an
+    external bind at the absolute destination 'path'. For example, use
+    *--external mnt[data]:/srv/data --external mnt-recursive[/MNT]* if
+    the checkpoint maps '/MNT' to the external name 'data'.
+    The destination must identify a single external bind mount without
+    child mounts in the image. The source must still be mounted when
+    restore starts. Only use this option if the entire host subtree
+    should be visible in the restored namespace. Submounts retain their
+    own mount flags, including write access.
 
 *--external mnt[]*::
     Restore all external bind mounts (dumped with the help of

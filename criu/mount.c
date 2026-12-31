@@ -3263,6 +3263,39 @@ static int merge_mount_trees(void)
 	return 0;
 }
 
+/* Select a single external bind by its path in the restored namespace. */
+static int set_recursive_mount(struct external *ext, void *arg)
+{
+	const char *path = ext->id + strlen("mnt-recursive[");
+	struct mount_info *mi, *target = NULL;
+	size_t len = strlen(path);
+
+	if (opts.mntns_compat_mode || len < 3 || path[0] != '/' || path[len - 1] != ']') {
+		pr_err("Expected mnt-recursive[/path] with mount-v2, got %s\n", ext->id);
+		return -1;
+	}
+
+	for (mi = mntinfo; mi; mi = mi->next) {
+		if (strlen(mi->ns_mountpoint) != len - 1 || strncmp(mi->ns_mountpoint, path, len - 1))
+			continue;
+		if (target) {
+			pr_err("Ambiguous mountpoint for %s\n", ext->id);
+			return -1;
+		}
+		target = mi;
+	}
+
+	/* Never cover a mount which will be restored from the image. */
+	if (!target || !mnt_is_nodev_external(target) || target->need_plugin || target->deleted || target->is_ns_root ||
+	    !list_empty(&target->children)) {
+		pr_err("%s requires an external bind mount without saved submounts\n", ext->id);
+		return -1;
+	}
+
+	target->external_recursive = true;
+	return 0;
+}
+
 int read_mnt_ns_img(void)
 {
 	struct mount_info *pms = NULL;
@@ -3294,6 +3327,9 @@ int read_mnt_ns_img(void)
 	}
 
 	mntinfo = pms;
+
+	if (external_for_each_type("mnt-recursive", set_recursive_mount, NULL))
+		return -1;
 
 	search_bindmounts();
 	prepare_is_overmounted();
