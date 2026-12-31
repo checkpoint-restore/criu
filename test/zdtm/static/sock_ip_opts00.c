@@ -36,6 +36,12 @@ struct sk_opt sk_opts_v4[] = {
 	{ SOL_IP, IP_RECVTTL, IP_OPT_VAL },
 	{ SOL_IP, IP_RECVERR, IP_OPT_VAL },
 	{ SOL_IP, IP_CHECKSUM, IP_OPT_VAL },
+	/*
+	 * Both multicast options default to 1, so make sure that values
+	 * other than 1, including 0, survive C/R.
+	 */
+	{ SOL_IP, IP_MULTICAST_TTL, IP_OPT_VAL ? 5 : 0 },
+	{ SOL_IP, IP_MULTICAST_LOOP, !IP_OPT_VAL },
 };
 
 #ifndef IPV6_FREEBIND

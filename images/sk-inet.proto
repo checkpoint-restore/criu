@@ -31,6 +31,8 @@ message ip_opts_entry {
 	optional bool			ipv6_recverr	= 14;
 	// On IPv6 sockets pktinfo holds IPV6_RECVPKTINFO.
 	optional bool			ipv4_pktinfo	= 15;
+	optional uint32			multicast_ttl	= 16;
+	optional bool			multicast_loop	= 17;
 }
 
 message inet_sk_entry {
