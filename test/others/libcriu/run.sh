@@ -2,7 +2,7 @@
 
 set -x
 
-MAIN_DIR=$(dirname "$0")
+MAIN_DIR=$(readlink -f "$(dirname "$0")")
 OUTPUT_DIR="${MAIN_DIR}/output"
 TEST_DIR="${OUTPUT_DIR}/$1"
 TEST_LOG="${TEST_DIR}/test.log"
@@ -66,6 +66,7 @@ fi
 run_test test_errno
 run_test test_join_ns
 run_test test_check
+run_test test_swrk_wait
 if criu check --feature mem_dirty_track > /dev/null; then
 	export CRIU_FEATURE_MEM_TRACK=1
 fi
