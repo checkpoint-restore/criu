@@ -122,3 +122,5 @@ __NR_statmount			457	sys_statmount		(struct mnt_id_req *req, struct statmount *s
 #__NR_set_thread_area		!	sys_set_thread_area	(unsigned long *addr)
 #__NR_mkdir			!	sys_mkdir		(const char *name, int mode)
 #__NR_open			!	sys_open		(const char *filename, unsigned long flags, unsigned long mode)
+__NR_sched_setattr		274	sys_sched_setattr	(int pid, void *attr, unsigned int flags)
+__NR_ioprio_set			30	sys_ioprio_set		(int which, int who, int ioprio)

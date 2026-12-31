@@ -49,6 +49,7 @@ void core_entry_free(CoreEntry *core)
 		xfree(core->thread_core->creds->groups);
 		xfree(core->thread_core->comm);
 		xfree(core->thread_core->rseq_entry);
+		xfree(core->thread_core->sched_attr);
 		free_signal_queue(core->thread_core->signals_p);
 	}
 	arch_free_thread_info(core);
