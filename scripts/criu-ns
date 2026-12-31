@@ -214,6 +214,25 @@ def wrap_restore():
     return _wait_for_process_status(criu_pid)
 
 
+def split_long_options(args):
+    """
+    Turn "--option=value" into "--option", "value" for the options
+    criu-ns looks at.
+    """
+    names = ('--tree', '--pidfile', '--images-dir', '--work-dir',
+             '--criu-binary')
+    result = []
+    for i, arg in enumerate(args):
+        if arg == '--':
+            return result + args[i:]
+        name, sep, value = arg.partition('=')
+        if sep and name in names:
+            result += [name, value]
+        else:
+            result.append(arg)
+    return result
+
+
 def get_varg(args):
     for i in range(1, len(sys.argv)):
         if sys.argv[i] not in args:
@@ -330,6 +349,7 @@ if __name__ == "__main__":
         show_usage(sys.stderr)
         sys.exit(1)
 
+    sys.argv[1:] = split_long_options(sys.argv[1:])
     action = sys.argv[1]
     if action in ['-h', '--help']:
         show_usage(sys.stdout)

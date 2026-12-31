@@ -94,22 +94,24 @@ def create_isolated_dumpee():
     return pid
 
 
-def criu_ns_dump(pid, shell_job=False):
-    cmd = [CRIU_NS, "dump", "-D", IMG_DIR, "-v4", "-t", str(pid),
+def criu_ns_dump(pid, shell_job=False, long_opts=False):
+    cmd = [CRIU_NS, "dump", "-D", IMG_DIR, "-v4",
            "--log-file", DUMP_LOG, "--criu-binary", CRIU_BIN]
+    cmd += ["--tree=%d" % pid] if long_opts else ["-t", str(pid)]
     if shell_job:
         cmd.append("--shell-job")
     ret = subprocess.Popen(cmd).wait()
     return ret
 
 
-def criu_ns_restore(shell_job=False, restore_detached=False):
+def criu_ns_restore(shell_job=False, restore_detached=False, long_opts=False):
     cmd = [CRIU_NS, "restore", "-D", IMG_DIR, "-v4", "--log-file",
            RESTORE_LOG, "--criu-binary", CRIU_BIN]
     if shell_job:
         cmd.append("--shell-job")
     if restore_detached:
-        cmd += ["--restore-detached", "--pidfile", PIDFILE]
+        cmd.append("--restore-detached")
+        cmd += ["--pidfile=" + PIDFILE] if long_opts else ["--pidfile", PIDFILE]
     ret = subprocess.Popen(cmd).wait()
     return ret
 
@@ -193,7 +195,7 @@ def test_dump_and_restore_in_pidns():
             sys.exit(ret)
 
     def _restore():
-        ret = criu_ns_restore(restore_detached=True)
+        ret = criu_ns_restore(restore_detached=True, long_opts=True)
         if ret != 0:
             read_log_file(RESTORE_LOG)
             sys.exit(ret)
@@ -215,7 +217,7 @@ def test_dump_and_restore_in_pidns():
             sys.exit(1)
         IMG_DIR = "dumpdir2"
         check_dumpdir(IMG_DIR)
-        ret = criu_ns_dump(restored_pid)
+        ret = criu_ns_dump(restored_pid, long_opts=True)
         if ret != 0:
             read_log_file(DUMP_LOG)
             sys.exit(ret)
