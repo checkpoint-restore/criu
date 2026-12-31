@@ -124,7 +124,7 @@ bool handle_vma_plugin(int *fd, struct stat *stat)
 }
 
 static void __parse_vmflags(char *buf, u32 *flags, u64 *madv, int *io_pf,
-			    int *shstk, bool *no_ac)
+			    int *shstk, bool *no_ac, bool *sealed)
 {
 	char *tok;
 
@@ -179,6 +179,9 @@ static void __parse_vmflags(char *buf, u32 *flags, u64 *madv, int *io_pf,
 		if (_vmflag_match(tok, "ac"))
 			*no_ac = false;
 
+		if (_vmflag_match(tok, "sl"))
+			*sealed = true;
+
 		/*
 		 * Anything else is just ignored.
 		 */
@@ -190,25 +193,28 @@ static void __parse_vmflags(char *buf, u32 *flags, u64 *madv, int *io_pf,
 void parse_vmflags(char *buf, u32 *flags, u64 *madv, int *io_pf)
 {
 	int shstk = 0;
-	bool no_ac = false;
+	bool no_ac = false, sealed = false;
 
-	__parse_vmflags(buf, flags, madv, io_pf, &shstk, &no_ac);
+	__parse_vmflags(buf, flags, madv, io_pf, &shstk, &no_ac, &sealed);
 }
 
 static void parse_vma_vmflags(char *buf, struct vma_area *vma_area)
 {
 	int io_pf = 0;
 	int shstk = 0;
-	bool no_ac = false;
+	bool no_ac = false, sealed = false;
 
 	__parse_vmflags(buf, &vma_area->e->flags, &vma_area->e->madv, &io_pf,
-			&shstk, &no_ac);
+			&shstk, &no_ac, &sealed);
 
 	if (shstk)
 		vma_area->e->status |= VMA_AREA_SHSTK;
 
 	if (no_ac)
 		vma_area->e->status |= VMA_AREA_NOT_ACCOUNTABLE;
+
+	if (sealed)
+		vma_area->e->status |= VMA_AREA_SEALED;
 
 	/*
 	 * vmsplice doesn't work for VM_IO and VM_PFNMAP mappings, the
@@ -644,7 +650,8 @@ static int handle_vma(pid_t pid, struct vma_area *vma_area, const char *file_pat
 		 * are per VMA and will be set by parse_vma_vmflags().
 		 */
 		vma_area->e->flags |= (prev->e->flags & MAP_ANONYMOUS);
-		vma_area->e->status = prev->e->status & ~(VMA_AREA_SHSTK | VMA_AREA_NOT_ACCOUNTABLE);
+		vma_area->e->status = prev->e->status &
+				      ~(VMA_AREA_SHSTK | VMA_AREA_NOT_ACCOUNTABLE | VMA_AREA_SEALED);
 		vma_area->e->shmid = prev->e->shmid;
 		vma_area->vmst = prev->vmst;
 		vma_area->mnt_id = prev->mnt_id;
