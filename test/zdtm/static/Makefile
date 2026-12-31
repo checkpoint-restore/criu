@@ -441,6 +441,8 @@ TST_FILE	=				\
 		sk-unix-listen04		\
 		sk-unix-restore-fs-share	\
 		mnt_ext_file_bind_auto		\
+		futex_robust_list		\
+		futex_robust_mutex
 
 TST_DIR		=				\
 		cwd00				\
@@ -681,6 +683,7 @@ unlink_largefile:	CFLAGS += -D_FILE_OFFSET_BITS=64 -D_LARGEFILE64_SOURCE
 inotify_system_nodel:	CFLAGS += -DNO_DEL
 unlink_mmap03:		CFLAGS += -DZDTM_UNLINK_MMAP_TASKS
 pthread00:		LDLIBS += -pthread
+futex_robust_mutex:	LDLIBS += -pthread
 pthread00-pac:		CFLAGS += ${PAC_CFLAGS}
 pthread00-pac:		LDLIBS += -pthread
 pthread01:		LDLIBS += -pthread
