@@ -704,6 +704,16 @@ EOF
 	${CRIT} encode -i ipcns-shm2.json -o ipcns-shm2.img || exit 1
 	cmp ipcns-shm.img ipcns-shm2.img || exit 1
 	grep -q 'BwgJCgsMDQ4=' ipcns-shm2.json || exit 1
+
+	# With in_pagemaps the contents are not in this image
+	cat > ipcns-shm-pagemaps.json <<'EOF'
+{"magic": "IPCNS_SHM", "entries": [
+	{"desc": {"key": 1, "uid": 0, "gid": 0, "cuid": 0, "cgid": 0, "mode": 384, "id": 0}, "size": 4096, "in_pagemaps": true},
+	{"desc": {"key": 2, "uid": 0, "gid": 0, "cuid": 0, "cgid": 0, "mode": 384, "id": 1}, "size": 8192, "in_pagemaps": true}]}
+EOF
+	${CRIT} encode -i ipcns-shm-pagemaps.json -o ipcns-shm-pagemaps.img || exit 1
+	${CRIT} decode -i ipcns-shm-pagemaps.img -o ipcns-shm-pagemaps2.json || exit 1
+	[ "$(grep -o '"key"' ipcns-shm-pagemaps2.json | wc -l)" -eq 2 ] || exit 1
 }
 
 ${CRIT} --version

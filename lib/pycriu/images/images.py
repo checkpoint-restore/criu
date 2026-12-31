@@ -464,6 +464,9 @@ class ipc_msg_queue_handler:
 class ipc_shm_handler:
     def load(self, f, pbuff):
         entry = pb2dict.pb2dict(pbuff)
+        # The contents are in pagemap-shmem-*.img, not here
+        if entry.get('in_pagemaps'):
+            return ''
         size = entry['size']
         data = f.read(size)
         rounded = round_up(size, sizeof_u32)
@@ -480,6 +483,8 @@ class ipc_shm_handler:
 
     def skip(self, f, pbuff):
         entry = pb2dict.pb2dict(pbuff)
+        if entry.get('in_pagemaps'):
+            return 0
         size = entry['size']
         rounded = round_up(size, sizeof_u32)
         f.seek(rounded, os.SEEK_CUR)
