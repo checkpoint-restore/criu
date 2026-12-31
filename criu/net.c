@@ -2608,6 +2608,76 @@ out:
 	return ret;
 }
 
+/*
+ * The kernel reports the dead and linkdown states of a route or a next hop
+ * in its flags, but refuses to add one which has them set.
+ */
+static void clear_route_state(struct nlmsghdr *nlh)
+{
+	struct rtmsg *rtm = NLMSG_DATA(nlh);
+	struct rtattr *rta = RTM_RTA(rtm);
+	int len = RTM_PAYLOAD(nlh);
+
+	rtm->rtm_flags &= ~(RTNH_F_DEAD | RTNH_F_LINKDOWN);
+
+	for (; RTA_OK(rta, len); rta = RTA_NEXT(rta, len)) {
+		struct rtnexthop *nh = RTA_DATA(rta);
+		int nh_len = RTA_PAYLOAD(rta);
+
+		if (rta->rta_type != RTA_MULTIPATH)
+			continue;
+
+		/* RTNH_OK() reads rtnh_len before it checks that it is there */
+		while (nh_len >= (int)sizeof(*nh) && RTNH_OK(nh, nh_len)) {
+			nh->rtnh_flags &= ~(RTNH_F_DEAD | RTNH_F_LINKDOWN);
+			nh_len -= RTNH_ALIGN(nh->rtnh_len);
+			nh = RTNH_NEXT(nh);
+		}
+	}
+}
+
+/* An "ip route save" dump is a magic number followed by netlink messages */
+static int copy_route_dump(int fd, FILE *out)
+{
+	struct nlmsghdr hdr, *nlh = NULL, *tmp;
+	int ret = -1;
+	ssize_t n;
+	u32 magic;
+
+	if (read_all(fd, &magic, sizeof(magic)) != sizeof(magic) || fwrite(&magic, sizeof(magic), 1, out) != 1)
+		goto out;
+
+	while ((n = read_all(fd, &hdr, sizeof(hdr))) == sizeof(hdr)) {
+		size_t len = NLMSG_ALIGN(hdr.nlmsg_len);
+
+		/* len is below nlmsg_len if the alignment wrapped around */
+		if (hdr.nlmsg_len < NLMSG_LENGTH(sizeof(struct rtmsg)) || len < hdr.nlmsg_len)
+			goto out;
+
+		tmp = xrealloc(nlh, len);
+		if (!tmp)
+			goto out;
+		nlh = tmp;
+		*nlh = hdr;
+
+		if (read_all(fd, NLMSG_DATA(nlh), len - NLMSG_HDRLEN) != len - NLMSG_HDRLEN)
+			goto out;
+
+		clear_route_state(nlh);
+
+		if (fwrite(nlh, len, 1, out) != 1)
+			goto out;
+	}
+
+	if (n == 0)
+		ret = 0;
+out:
+	if (ret)
+		pr_err("Failed to copy the route dump\n");
+	xfree(nlh);
+	return ret;
+}
+
 static int restore_ip_dump(int type, int pid, char *cmd)
 {
 	int ret = -1, sockfd, n, written;
@@ -2631,13 +2701,18 @@ static int restore_ip_dump(int type, int pid, char *cmd)
 		goto out_image;
 	}
 
-	while ((n = read(sockfd, buf, 1024)) > 0) {
-		written = fwrite(buf, sizeof(char), n, tmp_file);
-		if (written < n) {
-			pr_perror("Failed to write to tmpfile "
-				  "[written: %d; total: %d]",
-				  written, n);
+	if (type == CR_FD_ROUTE || type == CR_FD_ROUTE6) {
+		if (copy_route_dump(sockfd, tmp_file))
 			goto out_tmp_file;
+	} else {
+		while ((n = read(sockfd, buf, 1024)) > 0) {
+			written = fwrite(buf, sizeof(char), n, tmp_file);
+			if (written < n) {
+				pr_perror("Failed to write to tmpfile "
+					  "[written: %d; total: %d]",
+					  written, n);
+				goto out_tmp_file;
+			}
 		}
 	}
 

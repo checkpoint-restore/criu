@@ -207,6 +207,7 @@ TST_NOFILE	:=				\
 		mountpoints			\
 		netns				\
 		netns-dev			\
+		netns_route_linkdown		\
 		session01			\
 		session02			\
 		session03			\

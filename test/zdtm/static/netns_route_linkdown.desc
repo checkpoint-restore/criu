@@ -1,0 +1,3 @@
+{   'deps': [   '/bin/sh', '/sbin/ip|/bin/ip|/usr/sbin/ip', '/bin/grep|/usr/bin/grep', '/bin/sed|/usr/bin/sed', '/usr/bin/diff'],
+    'flags': 'suid',
+    'flavor': 'ns uns'}
