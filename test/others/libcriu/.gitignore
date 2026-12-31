@@ -9,6 +9,7 @@ test_check
 test_feature_check
 test_lazy_pages
 test_tls
+test_swrk_wait
 output/
 .install/
 libcriu.so.*
