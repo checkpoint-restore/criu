@@ -881,6 +881,9 @@ int prepare_mm_pid(struct pstree_item *i)
 		}
 		list_add_tail(&vma->list, &ri->vmas.h);
 
+		/* These are set only on restore, don't trust the image */
+		vma->e->status &= ~(VMA_PREMMAPED | VMA_NO_PROT_WRITE | VMA_CLOSE);
+
 		pr_info("vma 0x%" PRIx64 " 0x%" PRIx64 "\n", vma->e->start, vma->e->end);
 
 		if (vma_area_is(vma, VMA_ANON_SHARED))
@@ -1343,8 +1346,8 @@ static int plan_priv_vmas(struct pstree_item *t, struct vm_area_list *vmas,
 			  struct page_read *pr, unsigned long *premap_size)
 {
 	bool use_provider = extmem_is_active();
-	unsigned long pstart = 0;
 	struct vma_area *vma;
+	uint64_t pend = 0;
 	uint64_t size = 0;
 
 	list_for_each_entry(vma, &vmas->h, list) {
@@ -1357,11 +1360,17 @@ static int plan_priv_vmas(struct pstree_item *t, struct vm_area_list *vmas,
 		if (task_size_check(vpid(t), vma->e))
 			return -1;
 
-		if (pstart > vma->e->start) {
-			pr_err("VMA-s are not sorted in the image file\n");
+		if (vma->e->start >= vma->e->end) {
+			pr_err("Bad VMA bounds in the image file: %#" PRIx64 "-%#" PRIx64 "\n", vma->e->start,
+			       vma->e->end);
 			return -1;
 		}
-		pstart = vma->e->start;
+
+		if (pend > vma->e->start) {
+			pr_err("VMA-s are not sorted or overlap in the image file\n");
+			return -1;
+		}
+		pend = vma->e->end;
 
 		if (!vma_area_is_private(vma, kdat.task_size))
 			continue;
