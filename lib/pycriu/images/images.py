@@ -184,7 +184,12 @@ class entry_handler:
             if len(buf) == 0:
                 break
             size, = struct.unpack('i', buf)
-            f.seek(size, 1)
+            if self.extra_handler:
+                pbuff = self.payload()
+                pbuff.ParseFromString(f.read(size))
+                self.extra_handler.skip(f, pbuff)
+            else:
+                f.seek(size, 1)
             entries += 1
 
         return entries
@@ -276,6 +281,9 @@ class ghost_file_handler:
     def loads(self, s, pretty=False):
         f = io.BytesIO(s)
         return self.load(f, pretty)
+
+    def count(self, f):
+        return len(self.load(f, no_payload=True))
 
     def dump(self, entries, f):
         pbuff = pb.ghost_file_entry()
@@ -464,6 +472,9 @@ class ipc_msg_queue_handler:
 class ipc_shm_handler:
     def load(self, f, pbuff):
         entry = pb2dict.pb2dict(pbuff)
+        # The contents are in pagemap-shmem-*.img, not here
+        if entry.get('in_pagemaps'):
+            return ''
         size = entry['size']
         data = f.read(size)
         rounded = round_up(size, sizeof_u32)
@@ -480,6 +491,8 @@ class ipc_shm_handler:
 
     def skip(self, f, pbuff):
         entry = pb2dict.pb2dict(pbuff)
+        if entry.get('in_pagemaps'):
+            return 0
         size = entry['size']
         rounded = round_up(size, sizeof_u32)
         f.seek(rounded, os.SEEK_CUR)
