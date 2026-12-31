@@ -2505,6 +2505,56 @@ static int restore_madv_guard_regions(struct task_restore_args *args)
 	return 0;
 }
 
+static int seal_range(unsigned long start, unsigned long len)
+{
+	int ret = sys_mseal(start, len, 0);
+
+	if (ret)
+		pr_err("mseal(%lx, %lu) failed with %d\n", start, len, ret);
+	return ret;
+}
+
+static int seal_vmas(struct task_restore_args *args, bool has_vdso_proxy)
+{
+	unsigned long rst_start = (unsigned long)bootstrap_start;
+	struct vdso_maps *rt = &args->vdso_maps_rt;
+	bool seal_rt_vdso = false, seal_rt_vvar = false;
+	int i;
+
+	for (i = 0; i < args->vmas_n; i++) {
+		VmaEntry *e = args->vmas + i;
+
+		if (!vma_entry_is(e, VMA_AREA_SEALED))
+			continue;
+		/* The rest isn't mapped by us, like [vsyscall] */
+		if (!vma_entry_is(e, VMA_AREA_REGULAR) && !vma_entry_is(e, VMA_AREA_AIORING))
+			continue;
+
+		/* A sealed restorer could never be unmapped */
+		if (e->start >= e->end || e->end > args->task_size ||
+		    (e->start < rst_start + bootstrap_len && e->end > rst_start)) {
+			pr_err("Bad sealed VMA %" PRIx64 "-%" PRIx64 "\n", e->start, e->end);
+			return -1;
+		}
+
+		if (seal_range(e->start, vma_entry_len(e)))
+			return -1;
+
+		if (vma_entry_is(e, VMA_AREA_VDSO))
+			seal_rt_vdso = has_vdso_proxy;
+		else if (vma_entry_is(e, VMA_AREA_VVAR))
+			seal_rt_vvar = has_vdso_proxy;
+	}
+
+	/* The calls go through the proxy to the runtime vDSO, so seal it too */
+	if (seal_rt_vdso && seal_range(rt->vdso_start, rt->sym.vdso_size))
+		return -1;
+	if (seal_rt_vvar && rt->vvar_start != VVAR_BAD_ADDR && seal_range(rt->vvar_start, rt->sym.vvar_size))
+		return -1;
+
+	return 0;
+}
+
 /*
  * The main routine to restore task via sigreturn.
  * This one is very special, we never return there
@@ -2797,6 +2847,13 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	 */
 	ret = restore_madv_guard_regions(args);
 	if (ret)
+		goto core_restore_end;
+
+	/*
+	 * Sealing has to come last: a sealed VMA can't be remapped,
+	 * mprotect()-ed or madvise()-d any more.
+	 */
+	if (seal_vmas(args, has_vdso_proxy))
 		goto core_restore_end;
 
 	/*
