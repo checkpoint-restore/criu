@@ -100,6 +100,7 @@ struct mount_info {
 	struct ns_id *nsid;
 
 	char *external;
+	bool external_recursive;
 	bool internal_sharing;
 
 	/* tree linkage */

@@ -307,14 +307,25 @@ static int do_new_mount_v2(struct mount_info *mi)
 }
 
 /*
- * Does simple bindmount, but via new kernel mount api,
- * which also handles autofs and symlink without resolving.
+ * Clone without resolving symlinks or triggering automounts. A recursive
+ * external bind must keep its subtree through both the staging clone and
+ * the subsequent clone into the restored namespace.
  */
-static int __do_bind_mount_v2(char *from, char *to)
+static int clone_mount_v2(const struct mount_info *mi, const char *from)
 {
+	unsigned int flags = AT_NO_AUTOMOUNT | AT_SYMLINK_NOFOLLOW | OPEN_TREE_CLONE;
+
+	if (mi->external_recursive)
+		flags |= AT_RECURSIVE;
+	return sys_open_tree(AT_FDCWD, from, flags);
+}
+
+static int __do_bind_mount_v2(char *from, struct mount_info *mi)
+{
+	char *to = mi->plain_mountpoint;
 	int detached_fd;
 
-	detached_fd = sys_open_tree(AT_FDCWD, from, AT_NO_AUTOMOUNT | AT_SYMLINK_NOFOLLOW | OPEN_TREE_CLONE);
+	detached_fd = clone_mount_v2(mi, from);
 	if (detached_fd == -1) {
 		pr_perror("Failed to open_tree %s", from);
 		return -1;
@@ -400,7 +411,7 @@ do_bind:
 		}
 	}
 
-	if (__do_bind_mount_v2(root, mi->plain_mountpoint))
+	if (__do_bind_mount_v2(root, mi))
 		goto err;
 
 	/*
@@ -409,6 +420,15 @@ do_bind:
 	 * initially depending on parent/source sharing, let's be as explicit
 	 * as possible here and make it obvious that mount becomes private.
 	 */
+	if (mi->external_recursive) {
+		/* Never propagate events from imported submounts back to the host. */
+		unsigned long propagation = mi->master_id ? MS_SLAVE : MS_PRIVATE;
+
+		if (mount(NULL, mi->plain_mountpoint, NULL, propagation | MS_REC, NULL)) {
+			pr_perror("Can't isolate submounts of %s", mi->plain_mountpoint);
+			goto err;
+		}
+	}
 	if (mount(NULL, mi->plain_mountpoint, NULL, MS_PRIVATE, NULL)) {
 		pr_perror("Can't remount %s with MS_PRIVATE", mi->plain_mountpoint);
 		goto err;
@@ -680,8 +700,7 @@ static int do_mount_in_right_mntns(struct mount_info *mi)
 	if (!mi->nsid)
 		return 0;
 
-	detached_fd =
-		sys_open_tree(AT_FDCWD, mi->plain_mountpoint, AT_NO_AUTOMOUNT | AT_SYMLINK_NOFOLLOW | OPEN_TREE_CLONE);
+	detached_fd = clone_mount_v2(mi, mi->plain_mountpoint);
 	if (detached_fd == -1) {
 		pr_perror("Failed to open_tree %s", mi->plain_mountpoint);
 		goto err;

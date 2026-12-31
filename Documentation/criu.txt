@@ -672,8 +672,18 @@ usually need to be escaped from shell.
     under 'mountpoint' after dump but before restore, restoring the parent
     alone does not bring that filesystem into the restored namespace.
     Mount propagation can deliver subsequent mount events, but it does not
-    replay earlier ones. To restore a nested external mount, keep it
-    mounted during dump and map it separately at dump and restore.
+    replay earlier ones.
+
+*--external* **mnt-recursive[**__path__**]**::
+    With mount-v2, also clone existing host submounts when restoring an
+    external bind at the absolute destination 'path'. For example, use
+    *--external mnt[data]:/srv/data --external mnt-recursive[/MNT]* if
+    the checkpoint maps '/MNT' to the external name 'data'.
+    The destination must identify a single external bind mount without
+    child mounts in the image. The source must still be mounted when
+    restore starts. Only use this option if the entire host subtree
+    should be visible in the restored namespace. Submounts retain their
+    own mount flags, including write access.
 
 *--external mnt[]*::
     Restore all external bind mounts (dumped with the help of
