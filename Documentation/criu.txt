@@ -668,6 +668,12 @@ usually need to be escaped from shell.
 *--external* **mnt[**__name__**]:**__mountpoint__::
     Restore an external bind mount referenced in the image by 'name',
     bind-mounting it from the host 'mountpoint' to a proper mount point.
+    This bind is non-recursive. For example, if the host mounts a filesystem
+    under 'mountpoint' after dump but before restore, restoring the parent
+    alone does not bring that filesystem into the restored namespace.
+    Mount propagation can deliver subsequent mount events, but it does not
+    replay earlier ones. To restore a nested external mount, keep it
+    mounted during dump and map it separately at dump and restore.
 
 *--external mnt[]*::
     Restore all external bind mounts (dumped with the help of
