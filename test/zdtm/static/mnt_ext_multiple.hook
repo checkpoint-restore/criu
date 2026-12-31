@@ -1,0 +1,34 @@
+#!/bin/bash
+set -eu
+
+src=/tmp/zdtm_ext_multiple.tmp/src
+case "$1" in
+--pre-dump)
+	# In a new user namespace inherited submounts are locked. A plain
+	# bind of a source with such a child would fail with EINVAL.
+	if [[ /proc/$ZDTM_TEST_PID/ns/user -ef /proc/self/ns/user ]]; then
+		touch "$src/check-default"
+	fi
+	;;
+--pre-restore)
+	mkdir -p "$src/a/child" "$src/b/child"
+	mount -t tmpfs tmpfs "$src/a/child"
+	touch "$src/a/child/marker"
+	if [[ -e "$src/check-default" ]]; then
+		mount -t tmpfs tmpfs "$src/b/child"
+		touch "$src/b/child/marker"
+	fi
+	;;
+--post-restore)
+	root=/proc/$ZDTM_TEST_PID/root/mnt_ext_multiple.test
+	test -f "$root/dst_a/child/marker"
+	test -d "$root/dst_b/child"
+	test ! -e "$root/dst_b/child/marker"
+
+	# Restore the original mount list for the harness and the next iteration.
+	umount "$src/a/child"
+	if [[ -e "$src/check-default" ]]; then
+		umount "$src/b/child"
+	fi
+	;;
+esac
