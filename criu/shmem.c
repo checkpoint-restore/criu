@@ -1,7 +1,10 @@
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/vfs.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <stdbool.h>
 
 #include "common/config.h"
@@ -30,6 +33,7 @@
 #include "namespaces.h"
 #include "asyncd.h"
 #include "extmem.h"
+#include "fs-magic.h"
 
 #ifndef SEEK_DATA
 #define SEEK_DATA 3
@@ -547,11 +551,172 @@ err:
 	return exit_code;
 }
 
+/*
+ * --shmem-fill-pwrite: fill a shared memory file without mapping it. Each
+ * pagemap entry is read into a buffer and pwrite()-n into the file at the
+ * entry's offset. Reading into a MAP_SHARED mapping of the file faults in and
+ * pins every page of it through get_user_pages(), which on tmpfs means one
+ * fault per 4 KiB page unless shmem THP is enabled; pwrite() allocates the
+ * same page cache pages without the faults. Pages absent from the image are
+ * never written and stay holes, as with the mapping.
+ *
+ * Only a local, uncompressed image of a page-aligned tmpfs file takes this
+ * path; anything else is filled through the mapping.
+ */
+#define SHMEM_PWRITE_BUF_SIZE (128UL << 20)
+
+/* One buffer per async daemon thread, kept until the daemon exits. */
+static __thread void *shmem_pwrite_buf;
+
+static const char *shmem_pwrite_skip_fd(int fd, unsigned long size)
+{
+	struct statfs sfs;
+	int fl;
+
+	if (size % PAGE_SIZE)
+		return "size not page-aligned";
+	/* hugetlbfs files do not support write() */
+	if (fstatfs(fd, &sfs) || sfs.f_type != TMPFS_MAGIC)
+		return "not tmpfs";
+	/* pwrite() on an O_APPEND file appends, whatever the offset */
+	fl = fcntl(fd, F_GETFL);
+	if (fl < 0 || (fl & O_APPEND))
+		return "O_APPEND";
+	return NULL;
+}
+
+static const char *shmem_pwrite_skip_pr(struct page_read *pr)
+{
+	int i;
+
+	if (pr->parent || pr->streamed || opts.auto_dedup)
+		return "parent, stream or dedup";
+	for (i = 0; i < pr->nr_pmes; i++) {
+		PagemapEntry *pe = pr->pmes[i];
+
+		if (pe->blocks || !pagemap_present(pe) || pagemap_in_parent(pe))
+			return "compressed or non-local entry";
+	}
+	return NULL;
+}
+
+static int pwrite_full(int fd, const char *buf, size_t len, off_t off)
+{
+	while (len) {
+		ssize_t ret = pwrite(fd, buf, len, off);
+
+		if (ret < 0 && errno == EINTR)
+			continue;
+		if (ret <= 0) {
+			pr_perror("Can't write %zu bytes at %jd into shmem", len, (intmax_t)off);
+			return -1;
+		}
+		buf += ret;
+		len -= ret;
+		off += ret;
+	}
+	return 0;
+}
+
+/* 0 = filled, -1 = error, 1 = not eligible: use restore_shmem_fd_content() */
+static int restore_shmem_fd_content_pwrite(int fd, unsigned long shmid, unsigned long size)
+{
+	unsigned long written = 0;
+	struct page_read pr;
+	const char *skip;
+	struct stat st;
+
+	if (size == 0)
+		return 0;
+
+	skip = shmem_pwrite_skip_fd(fd, size);
+	if (skip) {
+		pr_info("shmem 0x%lx: fill through a mapping: %s\n", shmid, skip);
+		return 1;
+	}
+
+	if (open_page_read(shmid, &pr, PR_SHMEM) <= 0) {
+		pr_err("Can't restore shmem 0x%lx content\n", shmid);
+		return -1;
+	}
+
+	skip = shmem_pwrite_skip_pr(&pr);
+	if (!skip && !shmem_pwrite_buf) {
+		void *buf = mmap(NULL, SHMEM_PWRITE_BUF_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+		if (buf == MAP_FAILED)
+			skip = "no buffer";
+		else
+			shmem_pwrite_buf = buf;
+	}
+	if (skip) {
+		pr.close(&pr);
+		pr_info("shmem 0x%lx: fill through a mapping: %s\n", shmid, skip);
+		return 1;
+	}
+
+	while (pr.advance(&pr) > 0) {
+		unsigned long vaddr = (unsigned long)decode_pointer(pr.pe->vaddr);
+		unsigned long len = pr.pe->nr_pages * PAGE_SIZE;
+		unsigned long off;
+
+		/* As do_restore_shmem_content(): stop at an entry past the end. */
+		if (vaddr + len > size)
+			break;
+
+		/* Sequential reads within the entry keep pr's image offset in step. */
+		for (off = 0; off < len; off += SHMEM_PWRITE_BUF_SIZE) {
+			unsigned long chunk = min_t(unsigned long, len - off, SHMEM_PWRITE_BUF_SIZE);
+
+			if (pr.read_pages(&pr, vaddr + off, chunk / PAGE_SIZE, shmem_pwrite_buf, 0) < 0 ||
+			    pwrite_full(fd, shmem_pwrite_buf, chunk, vaddr + off))
+				goto err;
+		}
+		written += len;
+	}
+	pr.close(&pr);
+
+	/*
+	 * Every write was inside [0, size), so a larger file means the shared
+	 * file description got O_APPEND during the fill.
+	 */
+	if (fstat(fd, &st)) {
+		pr_perror("Can't stat shmem 0x%lx", shmid);
+		return -1;
+	}
+	if ((unsigned long)st.st_size != size) {
+		pr_err("shmem 0x%lx is %jd bytes after the pwrite fill, not %lu\n", shmid, (intmax_t)st.st_size,
+		       size);
+		return -1;
+	}
+
+	pr_info("shmem 0x%lx: filled %lu bytes with pwrite\n", shmid, written);
+	return 0;
+err:
+	pr.close(&pr);
+	pr_err("Can't restore shmem 0x%lx content\n", shmid);
+	return -1;
+}
+
 int async_restore_shmem_content(void *arg, int fd, pid_t pid)
 {
 	struct async_restore_shmem_args *args = arg;
+	int ret = 1;
 
-	if (restore_shmem_fd_content(fd, args->shmid, args->size))
+	if (opts.shmem_fill_pwrite) {
+		ret = restore_shmem_fd_content_pwrite(fd, args->shmid, args->size);
+		/*
+		 * Called directly, not by the daemon (see __async_call()): the
+		 * buffer would stay in a restored task until the restorer runs.
+		 */
+		if (pid == getpid() && shmem_pwrite_buf) {
+			munmap(shmem_pwrite_buf, SHMEM_PWRITE_BUF_SIZE);
+			shmem_pwrite_buf = NULL;
+		}
+	}
+	if (ret > 0)
+		ret = restore_shmem_fd_content(fd, args->shmid, args->size);
+	if (ret)
 		return -1;
 
 	return 0;

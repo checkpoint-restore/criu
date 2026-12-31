@@ -876,6 +876,18 @@ The 'mode' may be one of the following:
 *--skip-file-rwx-check*::
     Skip checking file permissions (r/w/x for u/g/o) on restore.
 
+*--shmem-fill-pwrite*::
+    Fill the content of memfd files and shared anonymous memory with
+    *pread*(2) into a buffer and *pwrite*(2) into the file, instead of
+    reading the pages image into a shared mapping of the file. Writing
+    through the file avoids faulting and pinning every page of the
+    mapping, and is faster for large segments. Each thread of the
+    restore daemon that takes this path keeps a 128 MiB buffer until
+    the restore ends. A segment whose size is not page-aligned, which
+    is not on tmpfs, whose file has *O_APPEND*, or whose pages image is
+    compressed, has a parent or is streamed, or a restore with
+    *--auto-dedup*, is filled through the mapping as before.
+
 *--allow-uprobes*::
     Required when dumped with this option. Refer to this option in the section
     on dumping for more details.
