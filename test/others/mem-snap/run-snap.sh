@@ -51,7 +51,7 @@ for SNAP in $(seq 1 $NRSNAP); do
 	fi
 
 	if [ $USEPS -eq 1 ]; then
-		${CRIU} page-server -D "${IMGDIR}/$SNAP/" -o ps.log --port ${PORT} -v4 &
+		${CRIU} page-server -D "${IMGDIR}/$SNAP/" -o ps.log --pidfile ps.pid --port ${PORT} -v4 &
 		PS_PID=$!
 		ps_args="--page-server --address 127.0.0.1 --port=${PORT}"
 	else
@@ -60,7 +60,8 @@ for SNAP in $(seq 1 $NRSNAP); do
 
 	${CRIU} dump -D "${IMGDIR}/$SNAP/" -o dump.log -t ${PID} -v4 $args $ps_args || fail "Fail to dump"
 	if [ $USEPS -eq 1 ]; then
-		wait $PS_PID
+		wait "$PS_PID" || fail "Page server failed"
+		grep -qx "$PS_PID" "$IMGDIR/$SNAP/ps.pid" || fail "Wrong or missing page-server PID"
 	fi
 done
 

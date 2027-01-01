@@ -1291,6 +1291,9 @@ int run_tcp_server(bool daemon_mode, int *ask, int cfd, int sk)
 
 			return ret;
 		}
+	} else if (opts.mode == CR_PAGE_SERVER && opts.pidfile) {
+		if (write_pidfile(getpid()) < 0)
+			goto err;
 	}
 
 	if (status_ready())
