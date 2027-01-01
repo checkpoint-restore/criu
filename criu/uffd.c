@@ -857,21 +857,42 @@ static int uffd_check_op_error(struct lazy_pages_info *lpi, const char *op, unsi
 
 static int uffd_copy(struct lazy_pages_info *lpi, __u64 address, unsigned long *nr_pages)
 {
-	struct uffdio_copy uffdio_copy;
-	unsigned long len = *nr_pages * page_size();
+	unsigned long psize = page_size();
+	unsigned long total = *nr_pages;
+	unsigned long copied = 0;
+	unsigned long chunk = total;
 
-	uffdio_copy.dst = address;
-	uffdio_copy.src = (unsigned long)lpi->buf;
-	uffdio_copy.len = len;
-	uffdio_copy.mode = 0;
-	uffdio_copy.copy = 0;
+	while (copied < total) {
+		unsigned long len = chunk * psize;
+		unsigned long done = chunk;
+		struct uffdio_copy uffdio_copy = {
+			.dst = address + copied * psize,
+			.src = (unsigned long)lpi->buf + copied * psize,
+			.len = len,
+			.mode = 0,
+			.copy = 0,
+		};
 
-	lp_debug(lpi, "uffd_copy: 0x%llx/%ld\n", uffdio_copy.dst, len);
-	if (ioctl(lpi->lpfd.fd, UFFDIO_COPY, &uffdio_copy) &&
-	    uffd_check_op_error(lpi, "copy", nr_pages, uffdio_copy.copy))
-		return -1;
+		lp_debug(lpi, "uffd_copy: 0x%llx/%ld\n", uffdio_copy.dst, len);
+		if (ioctl(lpi->lpfd.fd, UFFDIO_COPY, &uffdio_copy)) {
+			/* VMA split (e.g. mprotect) fails multi-page copy with ENOENT */
+			if (errno == ENOENT && uffdio_copy.copy <= 0 && chunk > 1) {
+				chunk /= 2;
+				continue;
+			}
+			if (uffd_check_op_error(lpi, "copy", &done, uffdio_copy.copy))
+				return -1;
+			if (!lpi->exited)
+				copied += done;
+			break;
+		}
 
-	lpi->copied_pages += *nr_pages;
+		copied += done;
+		chunk = total - copied;
+	}
+
+	*nr_pages = copied;
+	lpi->copied_pages += copied;
 
 	return 0;
 }
