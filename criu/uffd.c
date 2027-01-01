@@ -75,6 +75,7 @@ struct lazy_iov {
 	unsigned long start;	 /* run-time start address, tracks remaps */
 	unsigned long end;	 /* run-time end address, tracks remaps */
 	unsigned long img_start; /* start address at the dump time */
+	bool bg;		 /* requested by the background transfer */
 };
 
 struct lazy_pages_info {
@@ -924,6 +925,7 @@ static int uffd_io_complete(struct page_read *pr, unsigned long img_addr, unsign
 	 * actual data we've received we re-insert the request to IOVs
 	 * list and let drop_iovs do the range math, free memory etc.
 	 */
+	req->bg = false;
 	iov_list_insert(req, &lpi->iovs);
 	return drop_iovs(lpi, addr, nr * PAGE_SIZE);
 }
@@ -1010,6 +1012,19 @@ static void update_xfer_len(struct lazy_pages_info *lpi, bool pf)
 		lpi->xfer_len = MAX_XFER_LEN;
 }
 
+static bool any_bg_xfer_in_flight(void)
+{
+	struct lazy_pages_info *lpi;
+	struct lazy_iov *req;
+
+	list_for_each_entry(lpi, &lpis, l)
+		list_for_each_entry(req, &lpi->reqs, l)
+			if (req->bg)
+				return true;
+
+	return false;
+}
+
 static int xfer_pages(struct lazy_pages_info *lpi)
 {
 	struct lazy_iov *iov;
@@ -1026,6 +1041,7 @@ static int xfer_pages(struct lazy_pages_info *lpi)
 	iov = extract_range(iov, iov->start, iov->start + len);
 	if (!iov)
 		return -1;
+	iov->bg = true;
 	list_move(&iov->l, &lpi->reqs);
 
 	nr_pages = (iov->end - iov->start) / PAGE_SIZE;
@@ -1256,6 +1272,7 @@ static int handle_requests(int epollfd, struct epoll_event **events, int nr_fds)
 {
 	struct lazy_pages_info *lpi, *n;
 	int poll_timeout = -1;
+	bool bg_busy;
 	int ret;
 
 	for (;;) {
@@ -1274,12 +1291,16 @@ static int handle_requests(int epollfd, struct epoll_event **events, int nr_fds)
 
 		/* make sure we return success if there is nothing to xfer */
 		ret = 0;
+		bg_busy = any_bg_xfer_in_flight();
 
 		list_for_each_entry_safe(lpi, n, &lpis, l) {
-			if (!list_empty(&lpi->iovs) && list_empty(&lpi->reqs)) {
+			if (!list_empty(&lpi->iovs)) {
+				if (bg_busy)
+					continue;
 				ret = xfer_pages(lpi);
 				if (ret < 0)
 					goto out;
+				list_move_tail(&lpi->l, &lpis);
 				break;
 			}
 
