@@ -61,11 +61,13 @@
 
 /*
  * Background transfer parameters.
- * The default xfer length is arbitrary set to 64Kbytes
+ * The default xfer length is empirically set to 1Mbyte: smaller
+ * chunks slow the transfer down, larger ones delay the #PF replies
+ * queued behind them
  * The limit of 4Mbytes matches the maximal chunk size we can have in
  * a pipe in the page-server
  */
-#define DEFAULT_XFER_LEN (64 << 10)
+#define DEFAULT_XFER_LEN (1 << 20)
 #define MAX_XFER_LEN	 (4 << 20)
 
 static mutex_t *lazy_sock_mutex;
@@ -999,7 +1001,7 @@ static struct lazy_iov *pick_next_range(struct lazy_pages_info *lpi)
  * This is very simple heurstics for background transfer control.
  * The idea is to transfer larger chunks when there is no page faults
  * and drop the background transfer size each time #PF occurs to some
- * default value. The default is empirically set to 64Kbytes
+ * default value.
  */
 static void update_xfer_len(struct lazy_pages_info *lpi, bool pf)
 {
