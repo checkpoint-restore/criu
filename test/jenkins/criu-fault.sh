@@ -4,6 +4,39 @@
 set -e
 source `dirname $0`/criu-lib.sh
 prep
+
+# Run before the freezer tests and cgroupv2_00, which can already change
+# the host options. Fault 139 forces CRIU to mount cgroup2 on dump.
+cgroup2_options()
+{
+	awk '/ - cgroup2 / { print $NF; exit }' /proc/self/mountinfo
+}
+
+cg2_opts=$(cgroup2_options) || fail
+./test/zdtm.py run -t zdtm/static/cgroupns --fault 139 || fail
+
+# Exhausting the namespace quota forces the yard to use a bind mount.
+# Make only the test's view read-only and verify that it stays that way.
+if awk '$4 == "/" && $5 == "/sys/fs/cgroup" && / - cgroup2 / { found = 1 } END { exit !found }' /proc/self/mountinfo; then
+	unshare --mount --propagation private sh -ec '
+		mount -o remount,bind,ro /sys/fs/cgroup
+		./test/zdtm.py run -t zdtm/static/cgroupns --fault 141
+		findmnt -n -o VFS-OPTIONS --target /sys/fs/cgroup | grep -qw ro
+	' || fail
+fi
+
+case ",$cg2_opts," in
+	*,nsdelegate,*|*,favordynmods,*|*,memory_localevents,*|\
+	*,memory_recursiveprot,*|*,memory_hugetlb_accounting,*|*,pids_localevents,*)
+		cg2_opts_after=$(cgroup2_options) || fail
+		if [ "$cg2_opts" != "$cg2_opts_after" ]; then
+			echo "cgroup2 options changed from '$cg2_opts' to '$cg2_opts_after'"
+			fail
+		fi
+		;;
+	*) echo "SKIP: no known nondefault cgroup2 option to check" ;;
+esac
+
 ./test/zdtm.py run -t zdtm/static/env00 --fault 1 --report report -f h || fail
 ./test/zdtm.py run -t zdtm/static/unlink_fstat00 --fault 2 --report report -f h || fail
 ./test/zdtm.py run -t zdtm/static/maps00 --fault 3 --report report -f h || fail
@@ -66,8 +99,7 @@ fi
 rm -f "$log"
 echo "zdtm/static/vfork00: criu dump crash detected as expected"
 
-# Check the case when /sys/fs/cgroup isn't the root cgroupv2 mount.
-./test/zdtm.py run -t zdtm/static/cgroupns -t zdtm/static/cgroupv2_00 --fault 139 || fail
+./test/zdtm.py run -t zdtm/static/cgroupv2_00 --fault 139 || fail
 
 # 140 drops the fhandle of every mark: a cgroup2 watch gets it rebuilt
 ./test/zdtm.py run -t zdtm/static/inotify_cgroup2 --fault 140 -f h,ns || fail

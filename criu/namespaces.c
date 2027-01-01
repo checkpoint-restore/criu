@@ -149,6 +149,7 @@ int join_ns_add(const char *type, char *ns_file, char *extra_opts)
 	if (!jn)
 		return -1;
 
+	jn->ns_fd = -1;
 	jn->ns_file = xstrdup(ns_file);
 	if (!jn->ns_file) {
 		xfree(jn);
@@ -167,6 +168,9 @@ int join_ns_add(const char *type, char *ns_file, char *extra_opts)
 	} else if (!strncmp(type, "ipc", 4)) {
 		jn->nd = &ipc_ns_desc;
 		join_ns_flags |= CLONE_NEWIPC;
+	} else if (!strcmp(type, "cgroup")) {
+		jn->nd = &cgroup_ns_desc;
+		join_ns_flags |= CLONE_NEWCGROUP;
 	} else if (!strncmp(type, "pid", 4)) {
 		pr_err("join-ns pid namespace not supported\n");
 		goto err;

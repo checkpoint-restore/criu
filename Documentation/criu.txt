@@ -692,7 +692,13 @@ usually need to be escaped from shell.
     Restore process tree inside an existing namespace. The namespace can
     be specified in 'PID' or 'NS_FILE' path format (example:
     *--join-ns net:12345* or *--join-ns net:/foo/bar*). Currently supported
-    values for **NS** are: *ipc*, *net*, *time*, *user*, and *uts*.
+    values for **NS** include *cgroup*, *ipc*, *net*, *time*, *user*, and *uts*.
+    With *cgroup*, CRIU restores cgroup membership before joining the supplied
+    namespace. This allows restore when the namespace root cannot accept
+    processes because it distributes resources to subgroups. Keep the original
+    namespace open or bind mount /proc/'PID'/ns/cgroup before checkpoint and
+    pass its path to *--join-ns*. The caller must supply a namespace with the
+    intended roots on all hierarchies.
     This option doesn't support joining a PID namespace, however, this is
     possible using *--external* and *--inherit-fd*. 'EXTRA_OPTS' is optional
     and can be used to specify UID and GID for user namespace (e.g.,
