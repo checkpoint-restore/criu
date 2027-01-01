@@ -307,7 +307,9 @@ int packet_receive_one(struct nlmsghdr *hdr, struct ns_id *ns, void *arg)
 		memcpy(sd->tx, RTA_DATA(tb[PACKET_DIAG_TX_RING]), sizeof(*sd->tx));
 	}
 
-	return sk_collect_one(m->pdiag_ino, PF_PACKET, &sd->sd, ns);
+	if (sk_collect_one(m->pdiag_ino, PF_PACKET, &sd->sd, ns))
+		goto err;
+	return 0;
 err:
 	xfree(sd->tx);
 	xfree(sd->rx);
