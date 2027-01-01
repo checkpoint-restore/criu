@@ -920,6 +920,30 @@ int image_dir_mode(void)
 	}
 }
 
+static int link_parent(int dfd, const char *parent)
+{
+	struct stat requested, existing;
+
+	if (symlinkat(parent, dfd, CR_PARENT_LINK) == 0)
+		return 0;
+	if (errno != EEXIST) {
+		pr_perror("Can't link parent snapshot");
+		return -1;
+	}
+
+	/* Different paths can refer to the same parent directory. */
+	if (fstatat(dfd, parent, &requested, 0) || fstatat(dfd, CR_PARENT_LINK, &existing, 0)) {
+		pr_perror("Can't compare existing parent with %s", parent);
+		return -1;
+	}
+	if (requested.st_dev != existing.st_dev || requested.st_ino != existing.st_ino) {
+		pr_err("Existing parent does not match --prev-images-dir %s\n", parent);
+		return -1;
+	}
+
+	return 0;
+}
+
 /*
  * `mode` should be O_RSTR or O_DUMP depending on the intent.
  * This is used when opts.stream is enabled for picking the right streamer
@@ -953,11 +977,8 @@ int open_image_dir(const char *dir, int mode)
 			goto err;
 		}
 
-		ret = symlinkat(opts.img_parent, fd, CR_PARENT_LINK);
-		if (ret < 0 && errno != EEXIST) {
-			pr_perror("Can't link parent snapshot");
+		if (link_parent(fd, opts.img_parent))
 			goto err;
-		}
 
 		if (opts.img_parent[0] == '/')
 			pr_warn("Absolute paths for parent links "

@@ -53,6 +53,17 @@ for SNAP in $(seq 1 $NRSNAP); do
 		args="--prev-images-dir=../$((SNAP - 1))/ --track-mem -R"
 	fi
 
+	if [ "$SNAP" -eq 2 ]; then
+		# The real dump below requests ../1/ and must accept this link.
+		ln -s ../1 "$IMGDIR/$SNAP/parent" || fail "Can't create parent link"
+		mkdir "$IMGDIR/other" || fail "Can't create alternate parent"
+		# Use a PID above pid_max so a regression cannot dump the test process.
+		out=$("$CRIU" dump -D "$IMGDIR/$SNAP" -t 2147483647 --track-mem --prev-images-dir=../other 2>&1)
+		if [ "$?" -ne 1 ] || ! grep -q "Existing parent does not match" <<<"$out"; then
+			fail "Expected conflicting parent to be rejected: $out"
+		fi
+	fi
+
 	if [ $USEPS -eq 1 ]; then
 		${CRIU} page-server -D "${IMGDIR}/$SNAP/" -o ps.log --port ${PORT} -v4 &
 		PS_PID=$!
