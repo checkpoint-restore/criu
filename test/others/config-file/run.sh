@@ -107,7 +107,7 @@ $CRIU dump --file-validation filesize
 $CRIU restore --file-validation buildid
 $CRIU check --file-validation buildid --deprecated
 
-# Numbers with trailing garbage or out of range must be rejected
+# Check option parsing independently of the result of criu check.
 expect_bad_arg() {
 	local out rc
 
@@ -131,6 +131,9 @@ expect_good_arg() {
 
 expect_bad_arg -t 12x
 expect_bad_arg -v4x
+expect_bad_arg -vvjunk
+expect_bad_arg -vv2
+expect_bad_arg --verbosity=verbose
 expect_bad_arg --close 3x
 expect_bad_arg --close -1
 expect_bad_arg --port 99999
@@ -150,6 +153,8 @@ expect_bad_arg --ghost-limit 18446744073709551616
 expect_bad_arg --ghost-limit 17592186044416G
 expect_good_arg -t 1
 expect_good_arg -v4
+expect_good_arg -vvv
+expect_good_arg --verbosity=4
 expect_good_arg --close 99
 expect_good_arg --port 20000
 expect_good_arg --timeout 5
