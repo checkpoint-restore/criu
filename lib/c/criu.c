@@ -2031,6 +2031,7 @@ int criu_local_restore_child(criu_opts *opts)
 	enum criu_service_comm saved_comm;
 	const char *saved_comm_data;
 	bool save_comm;
+	protobuf_c_boolean had_rst_sibling, rst_sibling;
 	CriuReq req = CRIU_REQ__INIT;
 	CriuResp *resp = NULL;
 
@@ -2066,10 +2067,16 @@ int criu_local_restore_child(criu_opts *opts)
 	req.type = CRIU_REQ_TYPE__RESTORE;
 	req.opts = opts->rpc;
 
+	/* Only this request is a sibling restore, keep the caller's setting. */
+	had_rst_sibling = req.opts->has_rst_sibling;
+	rst_sibling = req.opts->rst_sibling;
 	req.opts->has_rst_sibling = true;
 	req.opts->rst_sibling = true;
 
 	ret = send_req_and_recv_resp_sk(sk, opts, &req, &resp);
+
+	req.opts->has_rst_sibling = had_rst_sibling;
+	req.opts->rst_sibling = rst_sibling;
 
 	swrk_wait(opts);
 
