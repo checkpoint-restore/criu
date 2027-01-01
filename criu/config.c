@@ -873,10 +873,13 @@ int parse_options(int argc, char **argv, bool *usage_error, bool *has_exec_cmd, 
 			break;
 		case 'v':
 			if (optarg) {
-				if (optarg[0] == 'v')
-					/* handle -vvvvv */
-					opts.log_level += strlen(optarg) + 1;
-				else if (xatoi(optarg, &opts.log_level))
+				if (optarg[0] == 'v') {
+					size_t count = strspn(optarg, "v");
+
+					if (optarg[count] != '\0')
+						goto bad_arg;
+					opts.log_level += count + 1;
+				} else if (xatoi(optarg, &opts.log_level))
 					goto bad_arg;
 			} else
 				opts.log_level++;
