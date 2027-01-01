@@ -20,6 +20,7 @@ TST_NOFILE	=	\
 		socket-tcp6     \
 		shmem		\
 		lazy-thp	\
+		uffd-events-mprotect	\
 		pid_reuse	\
 		pidfd_store_sk \
 		rseq01		\
