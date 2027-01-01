@@ -1800,11 +1800,6 @@ int cr_pre_dump_tasks(pid_t pid)
 		goto err;
 	root_item->pid->real = pid;
 
-	if (!opts.track_mem) {
-		pr_info("Enforcing memory tracking for pre-dump.\n");
-		opts.track_mem = true;
-	}
-
 	if (opts.final_state == TASK_DEAD) {
 		pr_info("Enforcing tasks run after pre-dump.\n");
 		opts.final_state = TASK_ALIVE;
