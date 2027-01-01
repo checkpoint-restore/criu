@@ -61,12 +61,20 @@
 
 /*
  * Background transfer parameters.
- * The default xfer length is arbitrary set to 64Kbytes
+ * The default xfer length is empirically set to 1Mbyte: smaller
+ * chunks slow the transfer down, larger ones delay the #PF replies
+ * queued behind them
  * The limit of 4Mbytes matches the maximal chunk size we can have in
  * a pipe in the page-server
  */
-#define DEFAULT_XFER_LEN (64 << 10)
+#define DEFAULT_XFER_LEN (1 << 20)
 #define MAX_XFER_LEN	 (4 << 20)
+
+/*
+ * A #PF is served along with the pages that follow it, the task is
+ * likely to touch them next
+ */
+#define PF_XFER_LEN (64 << 10)
 
 static mutex_t *lazy_sock_mutex;
 
@@ -75,6 +83,7 @@ struct lazy_iov {
 	unsigned long start;	 /* run-time start address, tracks remaps */
 	unsigned long end;	 /* run-time end address, tracks remaps */
 	unsigned long img_start; /* start address at the dump time */
+	bool bg;		 /* requested by the background transfer */
 };
 
 struct lazy_pages_info {
@@ -854,21 +863,42 @@ static int uffd_check_op_error(struct lazy_pages_info *lpi, const char *op, unsi
 
 static int uffd_copy(struct lazy_pages_info *lpi, __u64 address, unsigned long *nr_pages)
 {
-	struct uffdio_copy uffdio_copy;
-	unsigned long len = *nr_pages * page_size();
+	unsigned long psize = page_size();
+	unsigned long total = *nr_pages;
+	unsigned long copied = 0;
+	unsigned long chunk = total;
 
-	uffdio_copy.dst = address;
-	uffdio_copy.src = (unsigned long)lpi->buf;
-	uffdio_copy.len = len;
-	uffdio_copy.mode = 0;
-	uffdio_copy.copy = 0;
+	while (copied < total) {
+		unsigned long len = chunk * psize;
+		unsigned long done = chunk;
+		struct uffdio_copy uffdio_copy = {
+			.dst = address + copied * psize,
+			.src = (unsigned long)lpi->buf + copied * psize,
+			.len = len,
+			.mode = 0,
+			.copy = 0,
+		};
 
-	lp_debug(lpi, "uffd_copy: 0x%llx/%ld\n", uffdio_copy.dst, len);
-	if (ioctl(lpi->lpfd.fd, UFFDIO_COPY, &uffdio_copy) &&
-	    uffd_check_op_error(lpi, "copy", nr_pages, uffdio_copy.copy))
-		return -1;
+		lp_debug(lpi, "uffd_copy: 0x%llx/%ld\n", uffdio_copy.dst, len);
+		if (ioctl(lpi->lpfd.fd, UFFDIO_COPY, &uffdio_copy)) {
+			/* VMA split (e.g. mprotect) fails multi-page copy with ENOENT */
+			if (errno == ENOENT && uffdio_copy.copy <= 0 && chunk > 1) {
+				chunk /= 2;
+				continue;
+			}
+			if (uffd_check_op_error(lpi, "copy", &done, uffdio_copy.copy))
+				return -1;
+			if (!lpi->exited)
+				copied += done;
+			break;
+		}
 
-	lpi->copied_pages += *nr_pages;
+		copied += done;
+		chunk = total - copied;
+	}
+
+	*nr_pages = copied;
+	lpi->copied_pages += copied;
 
 	return 0;
 }
@@ -924,6 +954,7 @@ static int uffd_io_complete(struct page_read *pr, unsigned long img_addr, unsign
 	 * actual data we've received we re-insert the request to IOVs
 	 * list and let drop_iovs do the range math, free memory etc.
 	 */
+	req->bg = false;
 	iov_list_insert(req, &lpi->iovs);
 	return drop_iovs(lpi, addr, nr * PAGE_SIZE);
 }
@@ -997,7 +1028,7 @@ static struct lazy_iov *pick_next_range(struct lazy_pages_info *lpi)
  * This is very simple heurstics for background transfer control.
  * The idea is to transfer larger chunks when there is no page faults
  * and drop the background transfer size each time #PF occurs to some
- * default value. The default is empirically set to 64Kbytes
+ * default value.
  */
 static void update_xfer_len(struct lazy_pages_info *lpi, bool pf)
 {
@@ -1008,6 +1039,19 @@ static void update_xfer_len(struct lazy_pages_info *lpi, bool pf)
 
 	if (lpi->xfer_len > MAX_XFER_LEN)
 		lpi->xfer_len = MAX_XFER_LEN;
+}
+
+static bool any_bg_xfer_in_flight(void)
+{
+	struct lazy_pages_info *lpi;
+	struct lazy_iov *req;
+
+	list_for_each_entry(lpi, &lpis, l)
+		list_for_each_entry(req, &lpi->reqs, l)
+			if (req->bg)
+				return true;
+
+	return false;
 }
 
 static int xfer_pages(struct lazy_pages_info *lpi)
@@ -1026,6 +1070,7 @@ static int xfer_pages(struct lazy_pages_info *lpi)
 	iov = extract_range(iov, iov->start, iov->start + len);
 	if (!iov)
 		return -1;
+	iov->bg = true;
 	list_move(&iov->l, &lpi->reqs);
 
 	nr_pages = (iov->end - iov->start) / PAGE_SIZE;
@@ -1163,6 +1208,7 @@ static bool is_page_queued(struct lazy_pages_info *lpi, unsigned long addr)
 static int handle_page_fault(struct lazy_pages_info *lpi, struct uffd_msg *msg)
 {
 	struct lazy_iov *iov;
+	unsigned long end;
 	__u64 address;
 	int ret;
 
@@ -1177,7 +1223,9 @@ static int handle_page_fault(struct lazy_pages_info *lpi, struct uffd_msg *msg)
 	if (!iov)
 		return uffd_zero(lpi, address, 1);
 
-	iov = extract_range(iov, address, address + PAGE_SIZE);
+	end = address + min(iov->end - (unsigned long)address, (unsigned long)PF_XFER_LEN);
+
+	iov = extract_range(iov, address, end);
 	if (!iov)
 		return -1;
 
@@ -1185,7 +1233,7 @@ static int handle_page_fault(struct lazy_pages_info *lpi, struct uffd_msg *msg)
 
 	update_xfer_len(lpi, true);
 
-	ret = uffd_handle_pages(lpi, iov->img_start, 1, PR_ASYNC | PR_ASAP);
+	ret = uffd_handle_pages(lpi, iov->img_start, (end - address) / PAGE_SIZE, PR_ASYNC | PR_ASAP);
 	if (ret < 0) {
 		lp_err(lpi, "Error during regular page copy\n");
 		return -1;
@@ -1256,6 +1304,7 @@ static int handle_requests(int epollfd, struct epoll_event **events, int nr_fds)
 {
 	struct lazy_pages_info *lpi, *n;
 	int poll_timeout = -1;
+	bool bg_busy;
 	int ret;
 
 	for (;;) {
@@ -1274,12 +1323,16 @@ static int handle_requests(int epollfd, struct epoll_event **events, int nr_fds)
 
 		/* make sure we return success if there is nothing to xfer */
 		ret = 0;
+		bg_busy = any_bg_xfer_in_flight();
 
 		list_for_each_entry_safe(lpi, n, &lpis, l) {
-			if (!list_empty(&lpi->iovs) && list_empty(&lpi->reqs)) {
+			if (!list_empty(&lpi->iovs)) {
+				if (bg_busy)
+					continue;
 				ret = xfer_pages(lpi);
 				if (ret < 0)
 					goto out;
+				list_move_tail(&lpi->l, &lpis);
 				break;
 			}
 
