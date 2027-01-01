@@ -766,7 +766,7 @@ static int img_openat(int dfd, const char *path, int flags)
 	int ret;
 
 	ret = openat(dfd, path, flags, CR_FD_PERM);
-	if (ret < 0 && errno == EACCES && root_ns_mask & CLONE_NEWUSER) {
+	if (ret < 0 && errno == EACCES && ((root_ns_mask & CLONE_NEWUSER) || userns_join_ns_requested())) {
 		pr_debug("Retrying to open %s via usernsd\n", path);
 		ret = userns_open_image(dfd, path, flags);
 	}
@@ -802,7 +802,8 @@ static int do_open_image(struct cr_img *img, int dfd, int type, unsigned long of
 	} else if (opts.stream && !(oflags & O_FORCE_LOCAL)) {
 		ret = img_streamer_open(path, flags);
 		errno = EIO; /* errno value is meaningless, only the ret value is meaningful */
-	} else if (root_ns_mask & CLONE_NEWUSER && type == CR_FD_PAGES && oflags & O_RDWR) {
+	} else if (((root_ns_mask & CLONE_NEWUSER) || userns_join_ns_requested()) &&
+		   type == CR_FD_PAGES && (flags & O_ACCMODE) == O_RDWR) {
 		/*
 		 * For pages images dedup we need to open images read-write on
 		 * restore, that may require proper capabilities, so we ask

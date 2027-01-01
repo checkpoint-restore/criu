@@ -27,6 +27,7 @@
 #include "pstree.h"
 #include "cr-service.h"
 #include "cr-service-const.h"
+#include "servicefd.h"
 #include "page-xfer.h"
 #include "protobuf.h"
 #include "net.h"
@@ -630,6 +631,13 @@ static int setup_opts_from_req(int sk, CriuOpts *req)
 		goto err;
 	}
 	for (i = 0; i < req->n_inherit_fd; i++) {
+		/* The reaper socket belongs to the worker, not the restored files. */
+		if (!strcmp(req->inherit_fd[i]->key, CR_USERNS_REAPER)) {
+			if (get_service_fd(USERNS_REAPER_SK) >= 0 ||
+			    install_service_fd(USERNS_REAPER_SK, req->inherit_fd[i]->fd) < 0)
+				goto err;
+			continue;
+		}
 		if (inherit_fd_add(req->inherit_fd[i]->fd, req->inherit_fd[i]->key))
 			goto err;
 	}
@@ -823,6 +831,12 @@ static int setup_opts_from_req(int sk, CriuOpts *req)
 
 		xfree(tmp_output);
 		xfree(tmp_work);
+	}
+
+	/* A request config file can also enable restore-sibling. */
+	if (opts.restore_sibling && !opts.swrk_restore) {
+		pr_err("restore-sibling is not allowed in standalone service\n");
+		goto err;
 	}
 
 	for (i = 0; i < req->n_plugin_options; i++) {

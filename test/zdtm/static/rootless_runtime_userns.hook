@@ -1,0 +1,71 @@
+#!/bin/bash
+
+set -e
+
+test_dir=/tmp/criu-rootless-runtime-userns
+pidfile=${test_dir}/pid
+nsfile=${test_dir}/userns
+coordinator_nsfile=${test_dir}/coordinator-userns
+test_pidfile=zdtm/static/rootless_runtime_userns.pid
+
+cleanup()
+{
+	[ -d "${test_dir}" ] || return 0
+	[ ! -L "${test_dir}" ] && [ "$(stat -c '%u:%a' "${test_dir}")" = "$(id -u):755" ] || return 1
+	if mountpoint -q "${nsfile}" 2>/dev/null; then
+		umount -l "${nsfile}" || true
+	fi
+
+	if [ -s "${pidfile}" ] && [ "$(cat "/proc/$(cat "${pidfile}")/comm" 2>/dev/null)" = sleep ]; then
+		kill "$(cat "${pidfile}")" 2>/dev/null || true
+	fi
+
+	rm -rf "${test_dir}"
+}
+
+if [ "${CRTOOLS_SCRIPT_ACTION:-}" = setup-namespaces ]; then
+	test "$(stat -Lc '%d:%i' /proc/self/ns/user)" = "$(cat "${coordinator_nsfile}")"
+	touch "${test_dir}/checked"
+	exit 0
+fi
+
+case "$1" in
+--pre-restore)
+	cleanup
+	chmod 0666 zdtm/static/rootless_runtime_userns.out* 2>/dev/null || true
+
+	mkdir -m 0755 "${test_dir}"
+	cp "$0" "${test_dir}/check"
+	stat -Lc '%d:%i' /proc/self/ns/user > "${coordinator_nsfile}"
+	touch "${nsfile}"
+
+	creator=()
+	if [ "$(id -u)" = 0 ]; then
+		uid=${SUDO_UID:-65534}
+		gid=${SUDO_GID:-65534}
+		[ "$uid" != 0 ] || uid=65534
+		[ "$gid" != 0 ] || gid=65534
+		creator=(setpriv --reuid "$uid" --regid "$gid" --clear-groups)
+	fi
+	"${creator[@]}" unshare --user --map-root-user --mount --propagation private sleep infinity &
+	echo "$!" > "${pidfile}"
+
+	for _ in $(seq 1 50); do
+		if [ "$(cat "/proc/$!/comm" 2>/dev/null)" = sleep ]; then
+			break
+		fi
+		sleep 0.1
+	done
+
+	test "$(cat "/proc/$!/comm")" = sleep
+	mount --bind "/proc/$!/ns/user" "${nsfile}"
+	;;
+--post-restore)
+	test -s "${test_pidfile}"
+	test -e "${test_dir}/checked"
+	test "$(stat -Lc '%d:%i' "/proc/$(cat "${test_pidfile}")/ns/user")" = "$(stat -Lc '%d:%i' "${nsfile}")"
+	;;
+--clean)
+	cleanup
+	;;
+esac

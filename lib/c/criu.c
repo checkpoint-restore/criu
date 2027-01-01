@@ -5,6 +5,8 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <limits.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -2025,12 +2027,61 @@ int criu_restore(void)
 	return criu_local_restore(global_opts);
 }
 
+/* A helper for CLONE_NEWPID sibling restore is our child. Receive its
+ * pidfd independently of the final RPC response, including on RPC failure.
+ */
+static bool reap_userns_child(int sk, bool success)
+{
+	char control[CMSG_SPACE(sizeof(int))];
+	char byte;
+	struct iovec iov = { .iov_base = &byte, .iov_len = 1 };
+	struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = control,
+			       .msg_controllen = sizeof(control) };
+	struct cmsghdr *cmsg;
+	siginfo_t info;
+	int fd, ret;
+
+	do {
+		ret = recvmsg(sk, &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+	} while (ret < 0 && errno == EINTR);
+	if (ret != 1)
+		return false;
+	cmsg = CMSG_FIRSTHDR(&msg);
+	if (!cmsg || cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS ||
+	    cmsg->cmsg_len != CMSG_LEN(sizeof(fd)))
+		return false;
+	memcpy(&fd, CMSG_DATA(cmsg), sizeof(fd));
+	/* RPC may have failed after resume. Never kill or wait indefinitely
+	 * for a workload that might be running successfully.
+	 */
+	if (byte == CR_REAP_ROOT && !success) {
+		struct pollfd pfd = { .fd = fd, .events = POLLIN };
+
+		do {
+			ret = poll(&pfd, 1, 1000);
+		} while (ret < 0 && errno == EINTR);
+	}
+	if (byte == CR_REAP_HELPER || (byte == CR_REAP_ROOT && !success)) {
+		int flags = WEXITED | (byte == CR_REAP_ROOT ? WNOHANG : 0);
+
+		/* P_PIDFD is missing from older libc headers. */
+		do {
+			ret = waitid((idtype_t)3, fd, &info, flags);
+		} while (ret < 0 && errno == EINTR);
+		if (ret < 0 && errno != ECHILD)
+			perror("Cannot reap joined user namespace child");
+	}
+	close(fd);
+	return true;
+}
+
 int criu_local_restore_child(criu_opts *opts)
 {
-	int sk, ret = -1;
-	enum criu_service_comm saved_comm;
-	const char *saved_comm_data;
-	bool save_comm;
+	criu_opts worker = *opts;
+	CriuOpts rpc = *opts->rpc;
+	InheritFd reaper = INHERIT_FD__INIT;
+	int sk = -1, ret = -1, pair[2] = { -1, -1 };
+	size_t i;
 	CriuReq req = CRIU_REQ__INIT;
 	CriuResp *resp = NULL;
 
@@ -2041,45 +2092,56 @@ int criu_local_restore_child(criu_opts *opts)
 	 * should probably consider requiring CRIU_COMM_BIN to be set by
 	 * user at some point.
 	 */
-	save_comm = (opts->service_comm != CRIU_COMM_BIN);
-	if (save_comm) {
-		/* Save comm */
-		saved_comm = opts->service_comm;
-		saved_comm_data = opts->service_address;
-
-		opts->service_comm = CRIU_COMM_BIN;
-		opts->service_binary = CR_DEFAULT_SERVICE_BIN;
+	if (worker.service_comm != CRIU_COMM_BIN) {
+		worker.service_comm = CRIU_COMM_BIN;
+		worker.service_binary = CR_DEFAULT_SERVICE_BIN;
 	}
 
-	sk = swrk_connect(opts, false);
-	if (save_comm) {
-		/* Restore comm */
-		opts->service_comm = saved_comm;
-		opts->service_address = saved_comm_data;
+	for (i = 0; i < rpc.n_join_ns; i++) {
+		if (strcmp(rpc.join_ns[i]->ns, "user"))
+			continue;
+		if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) || fcntl(pair[0], F_SETFD, FD_CLOEXEC))
+			goto out;
+		rpc.inherit_fd = malloc((rpc.n_inherit_fd + 1) * sizeof(*rpc.inherit_fd));
+		if (!rpc.inherit_fd)
+			goto out;
+		if (rpc.n_inherit_fd)
+			memcpy(rpc.inherit_fd, opts->rpc->inherit_fd, rpc.n_inherit_fd * sizeof(*rpc.inherit_fd));
+		reaper.fd = pair[1];
+		reaper.key = CR_USERNS_REAPER;
+		rpc.inherit_fd[rpc.n_inherit_fd++] = &reaper;
+		break;
 	}
 
+	sk = swrk_connect(&worker, false);
 	if (sk < 0)
-		return -1;
+		goto out;
 
 	saved_errno = 0;
-
 	req.type = CRIU_REQ_TYPE__RESTORE;
-	req.opts = opts->rpc;
-
-	req.opts->has_rst_sibling = true;
-	req.opts->rst_sibling = true;
-
+	req.opts = &rpc;
+	rpc.has_rst_sibling = true;
+	rpc.rst_sibling = true;
 	ret = send_req_and_recv_resp_sk(sk, opts, &req, &resp);
-
-	swrk_wait(opts);
-
-	if (!ret) {
-		ret = resp->success ? resp->restore->pid : -EBADE;
-		criu_resp__free_unpacked(resp, NULL);
-	}
-
 	close(sk);
+	while (waitpid(worker.swrk_pid, NULL, 0) < 0 && errno == EINTR)
+		;
+	/* The helper and a failed root can both be our children. */
+	if (pair[0] >= 0)
+		while (reap_userns_child(pair[0], !ret && resp->success))
+			;
+	if (!ret)
+		ret = resp->success ? resp->restore->pid : -EBADE;
+	if (resp)
+		criu_resp__free_unpacked(resp, NULL);
 	errno = saved_errno;
+out:
+	if (pair[1] >= 0)
+		close(pair[1]);
+	if (pair[0] >= 0)
+		close(pair[0]);
+	if (rpc.inherit_fd != opts->rpc->inherit_fd)
+		free(rpc.inherit_fd);
 	return ret;
 }
 

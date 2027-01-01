@@ -696,7 +696,20 @@ usually need to be escaped from shell.
     This option doesn't support joining a PID namespace, however, this is
     possible using *--external* and *--inherit-fd*. 'EXTRA_OPTS' is optional
     and can be used to specify UID and GID for user namespace (e.g.,
-    *--join-ns user:PID,UID,GID*).
+    *--join-ns user:PID,UID,GID*). Omitted user namespace IDs default
+    to zero. Empty fields and duplicate user namespace joins are rejected.
+    The caller supplies the UID and GID maps and owns the namespace's
+    binfmt_misc registrations. CRIU clears supplementary groups before
+    or after the join. If both namespaces prohibit changing groups,
+    every restored thread must match the inherited group list. CRIU
+    rejects ambiguous groups shown as the kernel overflow GID.
+
+    Joining a user namespace cannot be combined with an external PID
+    namespace. For sibling restore into a new PID namespace, CRIU first
+    tries to select the empty namespace via *pid_for_children*. If the
+    kernel hides that namespace or the caller cannot switch back, use
+    *criu_restore_child()* from a matching libcriu with pidfd support
+    so the caller can reap the temporary helper.
 
 *--empty-ns* *net*::
     Create a new network namespace for the restored tree, but do not
