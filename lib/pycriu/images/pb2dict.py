@@ -428,8 +428,10 @@ def dict2pb(d, pb):
             continue
         value = d[field.name]
         if _is_repeated(field):
+            if not value:
+                continue
             pb_val = getattr(pb, field.name, None)
-            if is_string(value[0]) and _marked_as_ip(field):
+            if _marked_as_ip(field) and is_string(value[0]):
                 val = ip_address(value[0])
                 if val.version == 4:
                     pb_val.append(socket.htonl(int(val)))
