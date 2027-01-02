@@ -12,10 +12,10 @@ tcp-constructor: tcp-constructor.c ../libsoccr.a
 clean:
 	@rm -f tcp-constructor tcp-conn tcp-conn-v6
 
-tcp-conn: tcp-conn.c
+tcp-conn: tcp-conn.c ../libsoccr.a
 	$(CC) $(CFLAGS) tcp-conn.c -o tcp-conn $(LDFLAGS)
 
-tcp-conn-v6: tcp-conn-v6.c
+tcp-conn-v6: tcp-conn-v6.c ../libsoccr.a
 	$(CC) $(CFLAGS) -DTEST_IPV6 tcp-conn-v6.c -o tcp-conn-v6 $(LDFLAGS)
 
 # Do not call this target directly. Use "make run" instead, which
@@ -23,6 +23,7 @@ tcp-conn-v6: tcp-conn-v6.c
 test: tcp-constructor tcp-conn tcp-conn-v6
 	unshare -n sh -c "ip link set up dev lo; ./tcp-conn"
 	unshare -n sh -c "ip link set up dev lo; ./tcp-conn-v6"
+	./tcp-conn --no-wscale
 	python3 run.py ./$(RUN)
 
 .PHONY: test
