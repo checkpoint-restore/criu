@@ -65,7 +65,13 @@ int netlink_receive_one(struct nlmsghdr *hdr, struct ns_id *ns, void *arg)
 		sd->gsize = 0;
 	}
 
-	return sk_collect_one(m->ndiag_ino, PF_NETLINK, &sd->sd, ns);
+	if (sk_collect_one(m->ndiag_ino, PF_NETLINK, &sd->sd, ns)) {
+		xfree(sd->groups);
+		xfree(sd);
+		return -1;
+	}
+
+	return 0;
 }
 
 static bool can_dump_netlink_sk(int lfd)
