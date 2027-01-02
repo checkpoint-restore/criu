@@ -1154,10 +1154,19 @@ int inet_bind(int sk, struct inet_sk_info *ii)
 
 int inet_connect(int sk, struct inet_sk_info *ii)
 {
+	SkOptsEntry *soe = ii->ie->opts;
 	union libsoccr_addr addr;
 	int addr_size;
 
 	addr_size = restore_sockaddr(&addr, ii->ie->family, ii->ie->dst_port, ii->ie->dst_addr, 0);
+
+	/* A broadcast destination requires SO_BROADCAST at connect() time. */
+	if (soe->has_so_broadcast && soe->so_broadcast) {
+		if (restore_opt(sk, SOL_SOCKET, SO_BROADCAST, &soe->so_broadcast))
+			return -1;
+		/* Don't set it again in restore_socket_opts(). */
+		soe->has_so_broadcast = false;
+	}
 
 	if (connect(sk, (struct sockaddr *)&addr, addr_size) == -1) {
 		pr_perror("Can't connect inet socket back");
