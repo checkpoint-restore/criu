@@ -542,13 +542,18 @@ static int libsoccr_set_sk_data_noq(struct libsoccr_sk *sk, struct libsoccr_sk_d
 		onr++;
 	}
 
+	/*
+	 * Even in repair mode, connect() picks a receive window scale.
+	 * Reset it to zero if the peer did not negotiate window scaling.
+	 */
+	opts[onr].opt_code = TCPOPT_WINDOW;
+	opts[onr].opt_val = 0;
 	if (data->opt_mask & TCPI_OPT_WSCALE) {
 		logd("\t\tWill set snd_wscale to %u\n", data->snd_wscale);
 		logd("\t\tWill set rcv_wscale to %u\n", data->rcv_wscale);
-		opts[onr].opt_code = TCPOPT_WINDOW;
 		opts[onr].opt_val = data->snd_wscale + (data->rcv_wscale << 16);
-		onr++;
 	}
+	onr++;
 
 	if (data->opt_mask & TCPI_OPT_TIMESTAMPS) {
 		logd("\t\tWill turn timestamps on\n");
