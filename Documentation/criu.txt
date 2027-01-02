@@ -955,6 +955,19 @@ Launches *criu* in page server mode.
     Useful for intercepting page-server traffic e.g. to add encryption
     or authentication.
 
+*--page-server-timeout* 'seconds'::
+    Fail when the page server connection gets no answer from the
+    other side for 'seconds' seconds, for example when a firewall or a
+    dead host silently drops the packets. Without this option (or
+    with 0) such a *dump* waits many minutes, keeping the tasks
+    frozen, and the *page-server* waits forever. Use it on both
+    sides. It is not applied to sockets given with *--ps-socket*.
+    For lazy migration, use it with both *dump --lazy-pages* and the
+    *lazy-pages* daemon, and give the daemon a value no larger than
+    the one of *dump*: when the connection fails, the daemon kills
+    the restored tasks and *dump* resumes the source ones, and the
+    restored tasks should be gone first.
+
 *--lazy-pages*::
     Serve local memory dump to a remote *lazy-pages* daemon. In this
     mode the *page-server* reads local memory dump and allows the
@@ -1006,6 +1019,18 @@ checkpoint directory. When a restored process access certain memory
 page for the first time, the *lazy-pages* daemon injects its contents
 into the process address space. The memory pages that are not yet
 requested by the restored processes are injected in the background.
+
+If the daemon fails before every page is delivered, for example
+because the page server went away, it kills the restored processes,
+together with the children they forked after the restore, before it
+exits. Otherwise the kernel would fill the pages that were not
+delivered with zeroes and the processes would keep running on that
+memory. This needs a kernel with *pidfd_open*(2) (Linux 5.3). A daemon
+that is killed with SIGKILL, or by the OOM killer, can't do this.
+Grandchildren whose parent exited are not found, unless the restored
+tree has its own pid namespace.
+
+The daemon does the same when it gets SIGTERM, SIGINT or SIGHUP.
 
 To fetch pages from a remote page server, use *--page-server* with
 *--address* and *--port*. See the *page-server* command for connection
