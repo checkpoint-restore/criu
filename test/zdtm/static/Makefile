@@ -108,6 +108,7 @@ TST_NOFILE	:=				\
 		sockets_spair_lowpid		\
 		socket_queues			\
 		socket_queues_seqpacket		\
+		socket_queues_oob		\
 		socket-raw			\
 		socket-tcp			\
 		socket-tcp-listen		\
