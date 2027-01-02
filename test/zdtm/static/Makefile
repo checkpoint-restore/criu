@@ -46,6 +46,7 @@ TST_NOFILE	:=				\
 		socket_listen4v6		\
 		socket_udp			\
 		socket_udp-broadcast		\
+		socket_udp-broadcast-connect	\
 		socket_udp-corked		\
 		socket6_udp			\
 		socket6_udp_mcast		\
