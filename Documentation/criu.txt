@@ -534,6 +534,12 @@ By default the option is set to *fpu* and *ins*.
     lazily inject them into the restored process address space. This
     option is intended for post-copy (lazy) migration and should be
     used in conjunction with *restore* with appropriate options.
++
+If *dump* fails after it has started to serve pages, the dumped tasks
+are left stopped instead of being resumed, because the restored tasks
+may already be running. The network stays locked, as with
+*--leave-stopped*. This does not apply when *--leave-running* is given
+or when a *post-dump* script has failed: the tasks are resumed then.
 
 *--file-validation* ['mode']::
     Set the method to be used to validate open files. Validation is done

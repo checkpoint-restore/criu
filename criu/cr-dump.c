@@ -1907,6 +1907,8 @@ static void dump_network_unlock(void)
 static int cr_dump_finish(int ret)
 {
 	int post_dump_ret = 0;
+	bool keep_stopped = false;
+	int final_state;
 	int plugin_ret;
 
 	if (disconnect_from_page_server())
@@ -1985,6 +1987,8 @@ static int cr_dump_finish(int ret)
 	if (!ret && opts.lazy_pages) {
 		if (opts.stream)
 			img_streamer_finish();
+		/* The destination may already be running, so resuming the source could run two copies. */
+		keep_stopped = !post_dump_ret && opts.final_state != TASK_ALIVE;
 		ret = cr_lazy_mem_dump();
 	}
 
@@ -1995,15 +1999,12 @@ static int cr_dump_finish(int ret)
 	if (plugin_ret && plugin_ret != -ENOTSUP) {
 		pr_err("DUMP_FINISH plugin hook failed, ret %d\n", plugin_ret);
 		if (!ret && !post_dump_ret && opts.final_state != TASK_ALIVE) {
-			/*
-			 * The tasks are resumed below, so undo what the
-			 * rollback above skipped for a successful dump.
-			 * Handlers that already saw a successful dump
-			 * must roll back their devices as well.
-			 */
-			unsuspend_lsm();
-			dump_network_unlock();
-			delete_link_remaps();
+			/* Undo the dump setup only if we resume the tasks. */
+			if (!keep_stopped) {
+				unsuspend_lsm();
+				dump_network_unlock();
+				delete_link_remaps();
+			}
 			ret = plugin_ret;
 			plugin_ret = run_plugins_all(DUMP_FINISH, ret);
 			if (plugin_ret && plugin_ret != -ENOTSUP)
@@ -2015,7 +2016,12 @@ static int cr_dump_finish(int ret)
 
 	cr_plugin_fini(CR_PLUGIN_STAGE__DUMP, ret ?: post_dump_ret);
 
-	pstree_switch_state(root_item, (ret || post_dump_ret) ? TASK_ALIVE : opts.final_state);
+	final_state = (ret || post_dump_ret) ? TASK_ALIVE : opts.final_state;
+	if (ret && keep_stopped) {
+		pr_warn("The lazy pages transfer had started, leaving the dumped tasks stopped\n");
+		final_state = TASK_STOPPED;
+	}
+	pstree_switch_state(root_item, final_state);
 	timing_stop(TIME_FROZEN);
 	free_pstree(root_item);
 	seccomp_free_entries();
