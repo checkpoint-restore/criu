@@ -99,8 +99,17 @@ struct shmem_info {
 			unsigned long start;
 			unsigned long end;
 			unsigned long *pstate_map;
+			struct list_head vmas;
 		};
 	};
+};
+
+struct shmem_vma {
+	struct list_head l;
+	pid_t pid;
+	unsigned long start;
+	unsigned long end;
+	unsigned long pgoff;
 };
 
 struct shmem_sysv_att {
@@ -697,6 +706,37 @@ err:
 	return -1;
 }
 
+static int add_shmem_vma(struct shmem_info *si, pid_t pid, VmaEntry *vma)
+{
+	struct shmem_vma *sv;
+
+	/* SysV shmem is dumped from its own segment, not via the VMAs */
+	if (pid == SYSVIPC_SHMEM_PID)
+		return 0;
+
+	sv = xmalloc(sizeof(*sv));
+	if (!sv)
+		return -1;
+
+	sv->pid = pid;
+	sv->start = vma->start;
+	sv->end = vma->end;
+	sv->pgoff = vma->pgoff;
+	list_add_tail(&sv->l, &si->vmas);
+
+	return 0;
+}
+
+static void free_shmem_vmas(struct shmem_info *si)
+{
+	struct shmem_vma *sv, *tmp;
+
+	list_for_each_entry_safe(sv, tmp, &si->vmas, l) {
+		list_del(&sv->l);
+		xfree(sv);
+	}
+}
+
 int add_shmem_area(pid_t pid, VmaEntry *vma, pmc_t *pmc)
 {
 	struct shmem_info *si;
@@ -712,6 +752,9 @@ int add_shmem_area(pid_t pid, VmaEntry *vma, pmc_t *pmc)
 				return -1;
 		}
 
+		if (add_shmem_vma(si, pid, vma))
+			return -1;
+
 		if (update_shmem_pmaps(si, pmc, vma))
 			return -1;
 
@@ -726,9 +769,13 @@ int add_shmem_area(pid_t pid, VmaEntry *vma, pmc_t *pmc)
 	si->start = vma->start;
 	si->end = vma->end;
 	si->shmid = vma->shmid;
+	INIT_LIST_HEAD(&si->vmas);
 	shmem_hash_add(si);
 
 	if (expand_shmem(si, size))
+		return -1;
+
+	if (add_shmem_vma(si, pid, vma))
 		return -1;
 
 	if (update_shmem_pmaps(si, pmc, vma))
@@ -857,11 +904,56 @@ err:
 	return ret;
 }
 
+static int read_shmem_from_mem(struct shmem_info *si, void *addr)
+{
+	struct shmem_vma *sv;
+	int fd = -1;
+	pid_t cur_pid = -1;
+
+	list_for_each_entry(sv, &si->vmas, l) {
+		unsigned long len = sv->end - sv->start;
+		unsigned long cur = 0;
+
+		/* si->size covers pgoff + len of every VMA, see add_shmem_area() */
+		BUG_ON(sv->pgoff + len > si->size);
+
+		if (sv->pid != cur_pid) {
+			close_safe(&fd);
+			fd = open_proc(sv->pid, "mem");
+			if (fd < 0)
+				goto err;
+			cur_pid = sv->pid;
+		}
+
+		while (cur < len) {
+			ssize_t n;
+
+			n = pread(fd, addr + sv->pgoff + cur, len - cur, sv->start + cur);
+			if (n < 0) {
+				if (errno == EINTR)
+					continue;
+				pr_perror("Can't read virtual memory");
+				goto err;
+			}
+			if (n == 0) {
+				pr_err("Unexpected EOF reading virtual memory\n");
+				goto err;
+			}
+			cur += n;
+		}
+	}
+
+	close_safe(&fd);
+	return 0;
+err:
+	close_safe(&fd);
+	return -1;
+}
+
 static int dump_one_shmem(struct shmem_info *si)
 {
 	int fd, ret = -1;
 	void *addr = MAP_FAILED;
-	unsigned long cur, remaining;
 
 	pr_info("Dumping shared memory %ld\n", si->shmid);
 
@@ -879,36 +971,14 @@ static int dump_one_shmem(struct shmem_info *si)
 
 		pr_debug("Could not access map_files/ link, falling back to /proc/$pid/mem\n");
 
-		fd = open_proc(si->pid, "mem");
-		if (fd < 0) {
-			goto err;
-		}
-
 		addr = mmap(NULL, si->size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
 		if (addr == MAP_FAILED) {
 			pr_perror("Can't map empty space for shmem 0x%lx (0x%lx-0x%lx)", si->shmid, si->start, si->end);
-			goto errc;
+			goto err;
 		}
 
-		if (lseek(fd, si->start, SEEK_SET) < 0) {
-			pr_perror("Can't seek virtual memory");
+		if (read_shmem_from_mem(si, addr))
 			goto errc;
-		}
-
-		cur = 0;
-		remaining = si->size;
-		do {
-			ret = read(fd, addr + cur, remaining);
-			if (ret <= 0) {
-				pr_perror("Can't read virtual memory");
-				goto errc;
-			}
-			remaining -= ret;
-			cur += ret;
-		} while (remaining > 0);
-
-		close(fd);
-		fd = -1;
 	}
 
 	ret = do_dump_one_shmem(fd, addr, si);
@@ -919,6 +989,7 @@ errc:
 	if (fd >= 0)
 		close(fd);
 err:
+	free_shmem_vmas(si);
 	return ret;
 }
 

@@ -485,7 +485,7 @@ run_non_shardable_tests() {
 		# statement after the tests so that bash can reap zombies in
 		# the user namespace, otherwise it will exec the last statement
 		# and get replaced and nobody will be left to reap our zombies.
-		sudo --user=#65534 --group=#65534 unshare -Ucfpm --mount-proc -- bash -c "./test/zdtm.py run -t zdtm/static/maps00 -f h --rootless && true"
+		sudo --user=#65534 --group=#65534 unshare -Ucfpm --mount-proc -- bash -c "./test/zdtm.py run -t zdtm/static/maps00 -t zdtm/static/shmem_offset -f h --rootless && true"
 		if [ -d /sys/fs/selinux ] && command -v getenforce &>/dev/null; then
 			if [ "$selinuxmode" != "Disabled" ]; then
 				setenforce "$selinuxmode"
