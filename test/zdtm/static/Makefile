@@ -108,10 +108,13 @@ TST_NOFILE	:=				\
 		sockets_spair_lowpid		\
 		socket_queues			\
 		socket_queues_seqpacket		\
+		socket_queues_oob		\
 		socket-raw			\
 		socket-tcp			\
 		socket-tcp-listen		\
 		socket-tcp-reseted		\
+		socket-tcp-urgent		\
+		socket-tcp-urgent-read		\
 		socket-tcp6			\
 		socket-tcp4v6			\
 		socket-tcp-local		\
@@ -711,6 +714,7 @@ socket-tcpbuf6-local:	CFLAGS += -D ZDTM_TCP_LOCAL -D ZDTM_IPV6
 socket-tcp6-local:	CFLAGS += -D ZDTM_TCP_LOCAL -D ZDTM_IPV6
 socket-tcp4v6-local:	CFLAGS += -D ZDTM_TCP_LOCAL -D ZDTM_IPV4V6
 socket-tcp-local:	CFLAGS += -D ZDTM_TCP_LOCAL
+socket-tcp-urgent-read:	CFLAGS += -D ZDTM_URG_READ
 socket-tcp-ipt-nfconntrack: CFLAGS += -D ZDTM_TCP_LOCAL -DZDTM_IPT_CONNTRACK
 socket-tcp-nft-nfconntrack: CFLAGS += -D ZDTM_TCP_LOCAL -DZDTM_NFT_CONNTRACK
 socket_listen6:		CFLAGS += -D ZDTM_IPV6

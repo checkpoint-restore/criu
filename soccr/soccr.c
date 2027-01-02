@@ -174,6 +174,44 @@ struct soccr_tcp_info {
 	__u8 tcpi_snd_wscale : 4, tcpi_rcv_wscale : 4;
 };
 
+/*
+ * If urgent data was received and not yet read past, SIOCINQ counts
+ * only the bytes in front of the urgent mark and MSG_PEEK stops there.
+ * Saving that much would silently drop the rest of the receive queue.
+ * With SO_OOBINLINE set SIOCINQ counts the whole queue, so a
+ * difference between the two means there is a mark inside it.
+ */
+static int check_urgent_data(struct libsoccr_sk *sk, int inq_len)
+{
+	int oobinline, on = 1, len, ret;
+	socklen_t olen = sizeof(oobinline);
+
+	if (getsockopt(sk->fd, SOL_SOCKET, SO_OOBINLINE, &oobinline, &olen) ||
+	    setsockopt(sk->fd, SOL_SOCKET, SO_OOBINLINE, &on, sizeof(on))) {
+		logerr("Unable to set SO_OOBINLINE");
+		return -1;
+	}
+
+	ret = ioctl(sk->fd, SIOCINQ, &len);
+	if (ret)
+		logerr("Unable to get size of recv queue");
+
+	if (setsockopt(sk->fd, SOL_SOCKET, SO_OOBINLINE, &oobinline, sizeof(oobinline))) {
+		logerr("Unable to restore SO_OOBINLINE");
+		return -1;
+	}
+
+	if (ret)
+		return -1;
+
+	if (len != inq_len) {
+		loge("Urgent data in the recv queue is not supported (%d of %d bytes readable)\n", inq_len, len);
+		return -1;
+	}
+
+	return 0;
+}
+
 static int refresh_sk(struct libsoccr_sk *sk, struct libsoccr_sk_data *data, struct soccr_tcp_info *ti)
 {
 	int size;
@@ -241,7 +279,7 @@ static int refresh_sk(struct libsoccr_sk *sk, struct libsoccr_sk_data *data, str
 
 	data->inq_len = size;
 
-	return 0;
+	return check_urgent_data(sk, data->inq_len);
 }
 
 static int get_stream_options(struct libsoccr_sk *sk, struct libsoccr_sk_data *data, struct soccr_tcp_info *ti)

@@ -471,12 +471,41 @@ cleanup_packet:
 	return exit_code;
 }
 
+/*
+ * An out-of-band byte (MSG_OOB) can't be dumped. Peeking the queue
+ * returns it as ordinary data or skips it, depending on where it sits,
+ * so the restored socket would see a different stream. Fail the dump
+ * instead.
+ */
+static int check_sk_oob(int sock_fd, int sock_id)
+{
+	ssize_t ret;
+	char c;
+
+	ret = recv(sock_fd, &c, sizeof(c), MSG_OOB | MSG_PEEK | MSG_DONTWAIT);
+	if (ret > 0) {
+		pr_err("Unix socket %#x has unread out-of-band data, not supported\n", sock_id);
+		return -1;
+	}
+
+	/* EINVAL: nothing pending, EOPNOTSUPP: no MSG_OOB for this socket */
+	if (ret < 0 && errno != EINVAL && errno != EOPNOTSUPP) {
+		pr_perror("Unable to check socket %#x for out-of-band data", sock_id);
+		return -1;
+	}
+
+	return 0;
+}
+
 int dump_sk_queue(int sock_fd, int sock_id, int flags)
 {
 	int ret, size, orig_peek_off;
 	int exit_code = -1;
 	void *data;
 	socklen_t tmp;
+
+	if (check_sk_oob(sock_fd, sock_id))
+		return -1;
 
 	/*
 	 * Save original peek offset.
