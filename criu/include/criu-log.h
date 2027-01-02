@@ -28,6 +28,7 @@ extern void log_fini(void);
 extern int log_init_by_pid(pid_t pid);
 extern int log_keep_err(void);
 extern char *log_first_err(void);
+extern void log_reset_first_err(void);
 
 extern void log_set_fd(int fd);
 extern int log_get_fd(void);
