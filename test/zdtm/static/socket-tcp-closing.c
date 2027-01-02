@@ -11,6 +11,12 @@
 #define ZDTM_SRV_FAMILY AF_INET
 #endif
 
+#ifdef ZDTM_IPV6_NON_V4MAPPED
+#define ZDTM_CLIENT_ADDR "fd00:0:0:0:0:ffff:c000:201"
+#else
+#define ZDTM_CLIENT_ADDR "127.0.0.1"
+#endif
+
 const char *test_doc = "Check sockets in the TCP_CLOSING state\n";
 const char *test_author = "Andrey Vagin <avagin@parallels.com";
 
@@ -105,6 +111,13 @@ int main(int argc, char **argv)
 	if (newns)
 		test_init(argc, argv);
 
+#ifdef ZDTM_IPV6_NON_V4MAPPED
+	if (system("ip -6 addr replace " ZDTM_CLIENT_ADDR "/128 dev lo nodad")) {
+		pr_err("failed to add IPv6 address\n");
+		return 1;
+	}
+#endif
+
 	if (pipe(pfd)) {
 		pr_perror("pipe() failed");
 		return 1;
@@ -127,11 +140,11 @@ int main(int argc, char **argv)
 			return 1;
 		}
 
-		fd = tcp_init_client(ZDTM_FAMILY, "127.0.0.1", port);
+		fd = tcp_init_client(ZDTM_FAMILY, ZDTM_CLIENT_ADDR, port);
 		if (fd < 0)
 			return 1;
 
-		ctl_fd = tcp_init_client(ZDTM_FAMILY, "127.0.0.1", port);
+		ctl_fd = tcp_init_client(ZDTM_FAMILY, ZDTM_CLIENT_ADDR, port);
 		if (ctl_fd < 0)
 			return 1;
 
@@ -239,6 +252,11 @@ int main(int argc, char **argv)
 		fail("The parent sent %d bytes, but the child received %d bytes", snd_size, ret);
 		return 1;
 	}
+
+#ifdef ZDTM_IPV6_NON_V4MAPPED
+	if (system("ip -6 addr del " ZDTM_CLIENT_ADDR "/128 dev lo"))
+		pr_err("failed to delete IPv6 address\n");
+#endif
 
 	pass();
 	return 0;
