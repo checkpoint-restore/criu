@@ -74,6 +74,9 @@ struct proc_status_creds {
 	u32 last_filter;
 	u32 fdsize;
 
+	/* Signals which have a handler */
+	unsigned long long sigcgt;
+
 	/*
 	 * Keep them at the end of structure
 	 * for fast comparison reason.

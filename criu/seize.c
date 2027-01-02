@@ -9,6 +9,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <poll.h>
+#include <signal.h>
 #include <limits.h>
 
 #include "int.h"
@@ -17,7 +18,8 @@
 #include "cr-errno.h"
 #include "pstree.h"
 #include "criu-log.h"
-#include <compel/ptrace.h>
+#include "kerndat.h"
+#include "ptrace-compat.h"
 #include "plugin.h"
 #include "proc_parse.h"
 #include "seccomp.h"
@@ -1193,6 +1195,203 @@ static void report_root_seize_error(pid_t pid)
 	xfree(threads);
 }
 
+/* The same signals as in kernel/signal.c */
+static bool is_sync_signal(const siginfo_t *si)
+{
+	/* Only the kernel sends signals with a positive si_code */
+	if (si->si_code <= 0)
+		return false;
+
+	switch (si->si_signo) {
+	case SIGSEGV:
+	case SIGBUS:
+	case SIGILL:
+	case SIGTRAP:
+	case SIGFPE:
+	case SIGSYS:
+		return true;
+	}
+
+	return false;
+}
+
+/* The kernel doesn't queue the same signal twice, so there can't be more of them */
+#define NR_SYNC_SIGNALS 6
+
+/*
+ * Find the synchronous signal which the kernel is going to take first.
+ * Returns 1 if there is one, 0 if not and -1 on error.
+ */
+static int peek_sync_signal(pid_t tid, siginfo_t *si)
+{
+	struct ptrace_peeksiginfo_args arg = { .nr = 1 };
+	int ret;
+
+	while ((ret = ptrace(PTRACE_PEEKSIGINFO, tid, &arg, si)) > 0) {
+		if (is_sync_signal(si))
+			return 1;
+		arg.off++;
+	}
+
+	if (ret < 0)
+		pr_perror("Can't read pending signals of %d", tid);
+
+	return ret;
+}
+
+static int resume_and_wait(struct pstree_item *item, pid_t tid, int signo, int *status)
+{
+	if (ptrace(PTRACE_CONT, tid, NULL, (void *)(unsigned long)signo)) {
+		pr_perror("Can't resume %d with signal %d", tid, signo);
+		return -1;
+	}
+
+	while (wait4(tid, status, __WALL, NULL) != tid) {
+		/*
+		 * Without a signal, the task stops right away to report one, and
+		 * we must not leave before we know which one it is. With a signal,
+		 * the kernel writes to the stack of the task, and this can hang if
+		 * the stack is backed by a userfaultfd of a task which is stopped.
+		 */
+		if (errno == EINTR && !(signo && alarm_timeouted()))
+			continue;
+
+		pr_perror("Can't wait for %d", tid);
+		return -1;
+	}
+
+	if (!WIFSTOPPED(*status)) {
+		pr_err("Task %d has died while it was taking a signal, status %#x\n", tid, *status);
+		/* A fatal signal kills all threads, so there is nothing to resume */
+		item->pid->state = TASK_DEAD;
+		set_cr_errno(ESRCH);
+		return -1;
+	}
+
+	return 0;
+}
+
+/*
+ * Let a task take a pending synchronous signal and stop it again. It doesn't
+ * execute anything in between and stops at the first instruction of the handler.
+ */
+static int deliver_sync_signal(struct pstree_item *item, pid_t tid, const siginfo_t *expected)
+{
+	siginfo_t si;
+	int status;
+
+	/* The task can still have a stop to report from PTRACE_INTERRUPT */
+	do {
+		if (resume_and_wait(item, tid, 0, &status))
+			return -1;
+	} while (status >> 16 == PTRACE_EVENT_STOP);
+
+	if (ptrace(PTRACE_GETSIGINFO, tid, NULL, &si)) {
+		pr_perror("Can't read siginfo of %d", tid);
+		return -1;
+	}
+
+	pr_debug("Deliver signal %d si_code %d to %d\n", si.si_signo, si.si_code, tid);
+
+	/*
+	 * The signal isn't in the queue anymore, so the task has to take it,
+	 * even if this isn't the one we are looking for.
+	 */
+	if (ptrace(PTRACE_INTERRUPT, tid, NULL, NULL)) {
+		pr_perror("Can't interrupt %d", tid);
+		return -1;
+	}
+
+	if (resume_and_wait(item, tid, WSTOPSIG(status), &status))
+		return -1;
+
+	if (status >> 16 != PTRACE_EVENT_STOP) {
+		pr_err("Unexpected status %#x of %d\n", status, tid);
+		return -1;
+	}
+
+	if (si.si_signo != expected->si_signo || si.si_code != expected->si_code) {
+		pr_err("Task %d has taken signal %d si_code %d instead of signal %d si_code %d\n", tid, si.si_signo,
+		       si.si_code, expected->si_signo, expected->si_code);
+		return -1;
+	}
+
+	return 0;
+}
+
+static int deliver_thread_sync_signals(struct pstree_item *item, pid_t tid)
+{
+	struct proc_status_creds creds;
+	siginfo_t si;
+	int i, ret;
+
+	for (i = 0; i < NR_SYNC_SIGNALS; i++) {
+		unsigned long long mask;
+
+		ret = peek_sync_signal(tid, &si);
+		if (ret <= 0)
+			return ret;
+
+		/*
+		 * This has to be checked each time: if the kernel fails to set up
+		 * a signal frame, it resets the handler and sends SIGSEGV.
+		 */
+		if (parse_pid_status(tid, &creds.s, NULL))
+			return -1;
+
+		mask = 1ULL << (si.si_signo - 1);
+		if ((creds.s.sigblk & mask) || !(creds.sigcgt & mask)) {
+			pr_err("Can't dump task %d with pending signal %d, which is blocked or has no handler\n", tid,
+			       si.si_signo);
+			return -1;
+		}
+
+		if (deliver_sync_signal(item, tid, &si))
+			return -1;
+	}
+
+	ret = peek_sync_signal(tid, &si);
+	if (ret > 0) {
+		pr_err("Task %d gets signal %d again and again\n", tid, si.si_signo);
+		return -1;
+	}
+
+	return ret;
+}
+
+/*
+ * The parasite code blocks all signals except SIGTRAP and stops with SIGTRAP.
+ * If the kernel has a bug and delivers blocked synchronous signals, the
+ * parasite gets a pending one instead of SIGTRAP. To avoid this, let the tasks
+ * take these signals before the parasite is injected.
+ *
+ * All tasks have to be stopped here, so that nobody can change the handlers.
+ */
+static int deliver_sync_signals(void)
+{
+	struct pstree_item *item;
+	int i;
+
+	if (!kdat.has_blocked_sync_signals_bug)
+		return 0;
+
+	for_each_pstree_item(item) {
+		if (item->pid->state == TASK_DEAD)
+			continue;
+
+		/* The parasite isn't injected into stopped tasks on pre-dump */
+		if (item->pid->state == TASK_STOPPED && opts.mode == CR_PRE_DUMP)
+			continue;
+
+		for (i = 0; i < item->nr_threads; i++) {
+			if (deliver_thread_sync_signals(item, item->threads[i].real))
+				return -1;
+		}
+	}
+
+	return 0;
+}
+
 int collect_pstree(void)
 {
 	pid_t pid = root_item->pid->real;
@@ -1277,6 +1476,9 @@ int collect_pstree(void)
 	    freezer_wait_processes()) {
 		goto err;
 	}
+
+	if (deliver_sync_signals())
+		goto err;
 
 	exit_code = 0;
 	timing_stop(TIME_FREEZING);
