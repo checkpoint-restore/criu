@@ -581,7 +581,7 @@ static int libsoccr_set_sk_data_noq(struct libsoccr_sk *sk, struct libsoccr_sk_d
 /* IPv4-Mapped IPv6 Addresses */
 static int ipv6_addr_mapped(union libsoccr_addr *addr)
 {
-	return (addr->v6.sin6_addr.s6_addr32[2] == htonl(0x0000ffff));
+	return IN6_IS_ADDR_V4MAPPED(&addr->v6.sin6_addr);
 }
 
 static int send_fin(struct libsoccr_sk *sk, struct libsoccr_sk_data *data, unsigned data_size, uint8_t flags)
@@ -596,7 +596,7 @@ static int send_fin(struct libsoccr_sk *sk, struct libsoccr_sk_data *data, unsig
 
 	family = sk->dst_addr->sa.sa_family;
 
-	if (family == AF_INET6 && ipv6_addr_mapped(sk->dst_addr)) {
+	if (family == AF_INET6 && ipv6_addr_mapped(sk->src_addr) && ipv6_addr_mapped(sk->dst_addr)) {
 		/* TCP over IPv4 */
 		family = AF_INET;
 		dst_v4 = sk->dst_addr->v6.sin6_addr.s6_addr32[3];
