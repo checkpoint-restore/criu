@@ -1,0 +1,1 @@
+{'deps': ['/bin/sh', '/sbin/ip|/bin/ip'], 'opts': '--tcp-established', 'flags': 'nouser samens suid', 'feature': 'tcp_half_closed'}

@@ -56,7 +56,7 @@ void preload_netfilter_modules(void)
 /* IPv4-Mapped IPv6 Addresses */
 static int ipv6_addr_mapped(u32 *addr)
 {
-	return (addr[2] == htonl(0x0000ffff));
+	return (addr[0] == 0 && addr[1] == 0 && addr[2] == htonl(0x0000ffff));
 }
 
 static int iptables_connection_switch_raw(int family, u32 *src_addr, u16 src_port, u32 *dst_addr, u16 dst_port,
@@ -67,7 +67,7 @@ static int iptables_connection_switch_raw(int family, u32 *src_addr, u16 src_por
 	char *argv[4] = { "sh", "-c", buf, NULL };
 	int ret;
 
-	if (family == AF_INET6 && ipv6_addr_mapped(dst_addr)) {
+	if (family == AF_INET6 && ipv6_addr_mapped(src_addr) && ipv6_addr_mapped(dst_addr)) {
 		family = AF_INET;
 		src_addr = &src_addr[3];
 		dst_addr = &dst_addr[3];
@@ -246,7 +246,7 @@ static int nftables_lock_connection_raw(int family, u32 *src_addr, u16 src_port,
 	if (nftables_get_table(table, sizeof(table)))
 		return -1;
 
-	if (family == AF_INET6 && ipv6_addr_mapped(dst_addr)) {
+	if (family == AF_INET6 && ipv6_addr_mapped(src_addr) && ipv6_addr_mapped(dst_addr)) {
 		family = AF_INET;
 		src_addr = &src_addr[3];
 		dst_addr = &dst_addr[3];
