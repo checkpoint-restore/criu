@@ -59,6 +59,12 @@ def test(task, kind):
             dump(task, fault, fault={"READ_FAULT": fault}, success=False,
                  expect="Invalid page read" if fault == "zero" else "Cannot read pages")
         dump(task, "predump", "pre-dump", fault={"READ_FAULT": "fault"})
+    elif kind == "transition":
+        dump(task, "fallback", "pre-dump", "splice", expect="Unable to suspend seccomp")
+        task.send_signal(signal.SIGUSR1)
+        wait_ready(task, "splice")
+        Path("splice").unlink()
+        dump(task, "splice", "pre-dump", "splice", extra=("--prev-images-dir", "../fallback"))
 
 
 if __name__ == "__main__":
@@ -68,7 +74,7 @@ if __name__ == "__main__":
         (work / "plugins").mkdir()
         subprocess.run(["cc", "-shared", "-fPIC", here / "fault.c", "-o", "fault.so"], check=True)
         subprocess.run(["cc", here / "target.c", "-o", "target"], check=True)
-        for kind in ("read",):
+        for kind in ("read", "transition"):
             Path("ready").unlink(missing_ok=True)
             with subprocess.Popen(["./target", kind], start_new_session=True, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as task:

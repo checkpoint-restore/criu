@@ -12,6 +12,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+static volatile sig_atomic_t next;
+
+static void advance(int signo)
+{
+	next = 1;
+}
+
 static void ready(const char *name)
 {
 	int fd = open(name, O_CREAT | O_WRONLY, 0600);
@@ -22,7 +29,35 @@ static void ready(const char *name)
 
 int main(int argc, char **argv)
 {
-	ready("ready");
+	if (!strcmp(argv[1], "transition")) {
+		int size = getpagesize();
+		char *page = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+		pid_t pid;
+
+		assert(page != MAP_FAILED);
+		*page = 42;
+		assert(!mprotect(page, size, PROT_NONE));
+		signal(SIGUSR1, advance);
+		pid = fork();
+		assert(pid >= 0);
+		if (!pid) {
+			struct sock_filter allow = BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+			struct sock_fprog prog = { .len = 1, .filter = &allow };
+
+			assert(!prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));
+			assert(!prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog));
+			ready("ready");
+			for (;;)
+				pause();
+		}
+		while (!next)
+			pause();
+		assert(!kill(pid, SIGTERM));
+		assert(waitpid(pid, NULL, 0) == pid);
+		ready("splice");
+	} else {
+		ready("ready");
+	}
 	for (;;)
 		pause();
 }
