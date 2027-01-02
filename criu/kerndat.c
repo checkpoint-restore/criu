@@ -17,6 +17,7 @@
 #include <sys/prctl.h>
 #include <sys/inotify.h>
 #include <sched.h>
+#include <signal.h>
 #include <sys/mount.h>
 #include <linux/membarrier.h>
 
@@ -2041,6 +2042,104 @@ static int root_only_init(void)
 	return ret;
 }
 
+static volatile sig_atomic_t first_sync_signal;
+
+static void sync_signal_handler(int signo)
+{
+	if (!first_sync_signal)
+		first_sync_signal = signo;
+}
+
+static int queue_sync_signal(int signo)
+{
+	siginfo_t si = {
+		.si_signo = signo,
+		.si_code = SI_KERNEL,
+	};
+
+	if (syscall(__NR_rt_tgsigqueueinfo, getpid(), syscall(__NR_gettid), signo, &si)) {
+		pr_perror("Can't queue signal %d", signo);
+		return -1;
+	}
+
+	return 0;
+}
+
+/*
+ * Signals like SIGSEGV, which the kernel sends because an instruction has
+ * failed, are taken from the queue before all others. Since v5.0, if one of
+ * them isn't blocked, dequeue_synchronous_signal() returns the first one in
+ * the queue, even if this is another one, which is blocked.
+ */
+static int kerndat_has_blocked_sync_signals_bug(void)
+{
+	struct sigaction sa = {
+		.sa_handler = sync_signal_handler,
+	};
+	struct sigaction old_segv, old_bus;
+	sigset_t both, bus, old_mask;
+	int ret = -1;
+
+	sigemptyset(&bus);
+	sigaddset(&bus, SIGBUS);
+	both = bus;
+	sigaddset(&both, SIGSEGV);
+
+	/* Don't let one handler interrupt the other, the first one has to run first */
+	sa.sa_mask = both;
+
+	if (sigprocmask(SIG_BLOCK, &both, &old_mask)) {
+		pr_perror("Can't block signals");
+		return -1;
+	}
+
+	if (sigaction(SIGSEGV, &sa, &old_segv)) {
+		pr_perror("Can't set a handler for SIGSEGV");
+		goto err_mask;
+	}
+
+	if (sigaction(SIGBUS, &sa, &old_bus)) {
+		pr_perror("Can't set a handler for SIGBUS");
+		goto err_segv;
+	}
+
+	first_sync_signal = 0;
+	if (queue_sync_signal(SIGSEGV) == 0 && queue_sync_signal(SIGBUS) == 0)
+		ret = 0;
+
+	/* SIGSEGV is the first in the queue, but it is still blocked here */
+	if (sigprocmask(SIG_UNBLOCK, &bus, NULL)) {
+		pr_perror("Can't unblock SIGBUS");
+		ret = -1;
+	}
+	kdat.has_blocked_sync_signals_bug = first_sync_signal == SIGSEGV;
+	pr_debug("Blocked synchronous signals are %s\n",
+		 kdat.has_blocked_sync_signals_bug ? "delivered" : "not delivered");
+
+	/* Take everything that is left before the handlers are restored */
+	if (sigprocmask(SIG_UNBLOCK, &both, NULL)) {
+		pr_perror("Can't unblock signals");
+		ret = -1;
+	}
+
+	if (sigaction(SIGBUS, &old_bus, NULL)) {
+		pr_perror("Can't restore the handler of SIGBUS");
+		ret = -1;
+	}
+err_segv:
+	if (sigaction(SIGSEGV, &old_segv, NULL)) {
+		pr_perror("Can't restore the handler of SIGSEGV");
+		ret = -1;
+	}
+err_mask:
+	if (sigprocmask(SIG_SETMASK, &old_mask, NULL)) {
+		pr_perror("Can't restore the signal mask");
+		ret = -1;
+	}
+
+	return ret;
+}
+
 int kerndat_init(void)
 {
 	int ret;
@@ -2247,6 +2346,11 @@ int kerndat_init(void)
 	}
 	if (!ret && kerndat_has_statmount_by_fd()) {
 		pr_err("kerndat_has_statmount_by_fd failed when initializing kerndat.\n");
+		ret = -1;
+	}
+
+	if (!ret && kerndat_has_blocked_sync_signals_bug()) {
+		pr_err("kerndat_has_blocked_sync_signals_bug failed when initializing kerndat.\n");
 		ret = -1;
 	}
 

@@ -1158,11 +1158,12 @@ int parse_pid_status(pid_t pid, struct seize_task_status *ss, void *data)
 	cr->s.sigblk = 0;
 	cr->s.seccomp_mode = SECCOMP_MODE_DISABLED;
 	cr->fdsize = 0;
+	cr->sigcgt = 0;
 
 	if (bfdopenr(&f))
 		return -1;
 
-	while (done < 15) {
+	while (done < 16) {
 		str = breadline(&f);
 		if (str == NULL)
 			break;
@@ -1303,10 +1304,17 @@ int parse_pid_status(pid_t pid, struct seize_task_status *ss, void *data)
 			done++;
 			continue;
 		}
+		if (!strncmp(str, "SigCgt:", 7)) {
+			if (sscanf(str + 7, "%llx", &cr->sigcgt) != 1)
+				goto err_parse;
+
+			done++;
+			continue;
+		}
 	}
 
 	/* seccomp and nspids are optional */
-	expected_done = (parsed_seccomp ? 14 : 13);
+	expected_done = (parsed_seccomp ? 15 : 14);
 	if (kdat.has_nspid)
 		expected_done++;
 	if (done == expected_done)
