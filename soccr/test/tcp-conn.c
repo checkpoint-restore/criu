@@ -3,6 +3,8 @@
 #endif
 
 #include <sys/socket.h>
+#include <sched.h>
+#include <stdlib.h>
 #include <arpa/inet.h> /* for srvaddr_in and inet_ntoa() */
 #include <string.h>
 #include <stdio.h>
@@ -20,8 +22,9 @@ static void pr_printf(unsigned int level, const char *fmt, ...)
 	va_end(args);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	int no_wscale = argc == 2 && !strcmp(argv[1], "--no-wscale");
 	union libsoccr_addr addr, dst;
 	int srv, sock, clnt, rst;
 	int ret, dsize;
@@ -31,6 +34,13 @@ int main(void)
 	char buf[11] = "0123456789", *queue;
 
 	libsoccr_set_log(10, pr_printf);
+
+	/* Disable window scaling for the handshake in a separate network namespace. */
+	if (no_wscale && (unshare(CLONE_NEWNET) ||
+			  system("ip link set lo up && echo 0 > /proc/sys/net/ipv4/tcp_window_scaling"))) {
+		pr_perror("Failed to disable window scaling");
+		return 1;
+	}
 
 	memset(&addr, 0, sizeof(addr));
 
@@ -115,6 +125,18 @@ int main(void)
 		return 1;
 	}
 
+	if (no_wscale && !(data.flags & SOCCR_FLAGS_WINDOW)) {
+		printf("SKIP: TCP_REPAIR_WINDOW unavailable\n");
+		return 0;
+	}
+
+	/* Re-enable scaling before connect() runs in repair mode. */
+	if (no_wscale && ((data.opt_mask & TCPI_OPT_WSCALE) ||
+			  system("echo 1 > /proc/sys/net/ipv4/tcp_window_scaling"))) {
+		fprintf(stderr, "Failed to set up unscaled restore\n");
+		return 1;
+	}
+
 #ifndef TEST_IPV6
 	rst = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 #else
@@ -149,6 +171,12 @@ int main(void)
 		return 1;
 	}
 
+	/* Send one byte so the next ACK updates the client's window even if it shrank. */
+	if (no_wscale && (write(clnt, buf, 1) != 1 || read(rst, buf, 1) != 1)) {
+		pr_perror("Window probe");
+		return 1;
+	}
+
 	if (write(rst, &buf, sizeof(buf)) != sizeof(buf)) {
 		pr_perror("write");
 		return 1;
@@ -158,6 +186,23 @@ int main(void)
 	if (read(clnt, &buf, sizeof(buf)) != sizeof(buf)) {
 		pr_perror("read");
 		return 1;
+	}
+
+	if (no_wscale) {
+		struct tcp_repair_window win;
+		socklen_t len = sizeof(win);
+
+		so = libsoccr_pause(clnt);
+		if (!so || getsockopt(clnt, SOL_TCP, TCP_REPAIR_WINDOW, &win, &len)) {
+			pr_perror("TCP_REPAIR_WINDOW");
+			return 1;
+		}
+		libsoccr_resume(so);
+		/* The window can change slightly as the server reads the queued data. */
+		if (win.snd_wnd < data.rcv_wnd / 2) {
+			fprintf(stderr, "Peer window shrank from %u to %u bytes\n", data.rcv_wnd, win.snd_wnd);
+			return 1;
+		}
 	}
 
 	return 0;
